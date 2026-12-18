@@ -93,4 +93,30 @@ defmodule TaiichiWeb.RunLiveTest do
     assert has_element?(view, "#task-missing")
     assert has_element?(view, "#run-node", "plan")
   end
+
+  test "completing Visits shows the timeline with Artifacts and completes the Run", %{
+    conn: conn,
+    project: project,
+    simple: simple,
+    user: user
+  } do
+    {:ok, run} = Runs.start_run(project, "fix.md", simple)
+    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+
+    view
+    |> form("#complete-visit-form", visit: %{artifact: "Use a **hammer**."})
+    |> render_submit()
+
+    [plan, done] = Runs.get_run!(run.id).visits
+    assert plan.actor_id == user.id
+
+    assert has_element?(view, "#run-node", "done")
+    assert has_element?(view, "#run-status", "completed")
+    refute has_element?(view, "#complete-visit-form")
+    assert has_element?(view, "#visits-#{plan.id} .visit-node", "plan")
+    assert has_element?(view, "#visits-#{plan.id} .visit-actor", user.email)
+    assert has_element?(view, "#visits-#{plan.id} .visit-artifact", "Use a **hammer**.")
+    assert has_element?(view, "#visits-#{done.id} .visit-node", "done")
+    assert has_element?(view, "#visits > :first-child#visits-#{plan.id}")
+  end
 end
