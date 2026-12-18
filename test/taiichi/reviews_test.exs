@@ -1,0 +1,44 @@
+defmodule Taiichi.ReviewsTest do
+  use Taiichi.DataCase
+
+  alias Taiichi.{Factories, Projects, Reviews, Runs}
+
+  @definition """
+  start: review
+  nodes:
+    review:
+      next:
+        approved: done
+        rejected: review
+    done: {}
+  """
+
+  setup do
+    on_exit(&stop_run_processes/0)
+
+    {:ok, factory} = Factories.create_factory(%{name: "Review", definition: @definition})
+
+    {:ok, project} =
+      Projects.create_project(%{
+        name: "Taiichi",
+        task_dir: "/nowhere",
+        default_factory_id: factory.id
+      })
+
+    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    %{run: run, actor: Taiichi.AccountsFixtures.user_fixture()}
+  end
+
+  test "the Local Review provider completes the open Visit with the Outcome", %{
+    run: run,
+    actor: actor
+  } do
+    assert Reviews.submit_review(run.id, actor, %{"outcome" => "rejected"}) ==
+             {:error, :artifact_required}
+
+    assert {:ok, "done"} =
+             Reviews.submit_review(run.id, actor, %{"outcome" => "approved", "artifact" => "LGTM"})
+
+    assert [%{outcome: "approved", artifact: %{body: "LGTM"}}, _] = Runs.get_run!(run.id).visits
+  end
+end

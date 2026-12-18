@@ -137,4 +137,115 @@ defmodule TaiichiWeb.RunLiveTest do
     {:ok, task_view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
     assert has_element?(task_view, "#runs-#{run.id}", "abandoned")
   end
+
+  describe "the Phase 1 goal Factory" do
+    @goal """
+    start: plan
+
+    nodes:
+      plan:
+        description: Put together an implementation approach
+        next: implement
+
+      implement:
+        description: Write the code and tests
+        next: review
+
+      review:
+        description: Review the changes locally
+        next:
+          approved: done
+          rejected: implement
+
+      done:
+        description: The change is finished
+    """
+
+    setup %{project: project} do
+      {:ok, goal} = Factories.create_factory(%{name: "Goal", definition: @goal})
+      {:ok, run} = Runs.start_run(project, "fix.md", goal)
+      %{run: run}
+    end
+
+    test "a review needs an Outcome, and a rejection needs an Artifact", %{conn: conn, run: run} do
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      refute has_element?(view, "#complete-visit-form input[name='visit[outcome]']")
+
+      complete(view, %{artifact: "Plan"})
+      complete(view, %{artifact: "Code"})
+
+      assert has_element?(
+               view,
+               "#complete-visit-form input[name='visit[outcome]'][value='approved']"
+             )
+
+      assert has_element?(
+               view,
+               "#complete-visit-form input[name='visit[outcome]'][value='rejected']"
+             )
+
+      complete(view, %{artifact: "Looks fine"})
+      assert has_element?(view, "#flash-error")
+      assert has_element?(view, "#run-node", "review")
+
+      complete(view, %{outcome: "rejected", artifact: ""})
+      assert has_element?(view, "#flash-error")
+      assert has_element?(view, "#run-node", "review")
+      assert [_, _, %{completed_at: nil}] = Runs.get_run!(run.id).visits
+    end
+
+    test "is taken from plan to done through a rejection loop", %{
+      conn: conn,
+      run: run,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      refute has_element?(view, "#prior-artifacts")
+
+      complete(view, %{artifact: "Use a hammer."})
+      assert has_element?(view, "#run-node", "implement")
+      assert has_element?(view, "#prior-artifacts", "Use a hammer.")
+
+      complete(view, %{artifact: "Hammered it."})
+      assert has_element?(view, "#run-node", "review")
+      assert has_element?(view, "#prior-artifacts", "Use a hammer.")
+      assert has_element?(view, "#prior-artifacts", "Hammered it.")
+
+      complete(view, %{outcome: "rejected", artifact: "Tests are missing."})
+      assert has_element?(view, "#run-node", "implement")
+      assert has_element?(view, "#prior-artifacts", "Tests are missing.")
+
+      complete(view, %{artifact: "Added tests."})
+      complete(view, %{outcome: "approved", artifact: ""})
+
+      assert has_element?(view, "#run-status", "completed")
+      refute has_element?(view, "#complete-visit-form")
+
+      run = Runs.get_run!(run.id)
+      assert run.status == "completed"
+      assert Runs.whereis(run.id) == nil
+
+      assert Enum.map(run.visits, &{&1.node, &1.outcome}) == [
+               {"plan", nil},
+               {"implement", nil},
+               {"review", "rejected"},
+               {"implement", nil},
+               {"review", "approved"},
+               {"done", nil}
+             ]
+
+      assert Enum.all?(run.visits, &(&1.completed_at && &1.actor_id == user.id))
+
+      assert Enum.map(run.visits, &(&1.artifact && &1.artifact.body)) ==
+               ["Use a hammer.", "Hammered it.", "Tests are missing.", "Added tests.", nil, nil]
+
+      [_, _, rejected, _, approved, _] = run.visits
+      assert has_element?(view, "#visits-#{rejected.id} .visit-outcome", "rejected")
+      assert has_element?(view, "#visits-#{approved.id} .visit-outcome", "approved")
+    end
+  end
+
+  defp complete(view, params) do
+    view |> form("#complete-visit-form", visit: params) |> render_submit()
+  end
 end

@@ -81,7 +81,9 @@ defmodule Taiichi.Runs do
   @doc """
   Completes the Run's open Visit as `actor` through the Run's process, which
   persists the transition before replying. `params` may carry `"artifact"`
-  (Markdown; blank means none). Returns `{:ok, next_node}`; reaching a
+  (Markdown; blank means none) and `"outcome"`, which a Node with several
+  successors requires (`:outcome_required`, `:unknown_outcome`); the
+  `rejected` Outcome also requires an Artifact (`:artifact_required`). Returns `{:ok, next_node}`; reaching a
   Terminal Node completes the Run and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """
@@ -94,11 +96,14 @@ defmodule Taiichi.Runs do
 
   @doc """
   The current Node of a Run loaded by `get_run!/1` or `list_runs/2`: the Node
-  of its latest Visit, with that Node's description.
+  of its latest Visit, with that Node's description and its Outcomes (sorted;
+  `[]` unless it has several successors).
   """
   def current(%Run{visits: visits, factory_version: version}) do
     node = List.last(visits).node
     {:ok, definition} = Definition.parse(version.definition)
-    %{node: node, description: definition.nodes[node].description}
+    %{description: description, next: next} = definition.nodes[node]
+    outcomes = if is_map(next), do: next |> Map.keys() |> Enum.sort(), else: []
+    %{node: node, description: description, outcomes: outcomes}
   end
 end

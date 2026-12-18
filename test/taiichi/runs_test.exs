@@ -86,7 +86,8 @@ defmodule Taiichi.RunsTest do
 
     assert Runs.current(Runs.get_run!(run.id)) == %{
              node: "plan",
-             description: "Put together an approach"
+             description: "Put together an approach",
+             outcomes: []
            }
   end
 
@@ -135,6 +136,57 @@ defmodule Taiichi.RunsTest do
       assert Enum.map(run.visits, & &1.node) == ["plan", "implement", "done"]
       assert Enum.all?(run.visits, & &1.completed_at)
       assert {:error, :not_active} = Runs.complete_visit(run.id, actor, %{})
+    end
+  end
+
+  describe "complete_visit/3 on a Node with several successors" do
+    @review """
+    start: review
+    nodes:
+      review:
+        next:
+          approved: done
+          rejected: review
+      done: {}
+    """
+
+    setup %{project: project} do
+      {:ok, factory} = Factories.create_factory(%{name: "Review", definition: @review})
+      {:ok, run} = Runs.start_run(project, "fix.md", factory)
+      %{run: run, actor: Taiichi.AccountsFixtures.user_fixture()}
+    end
+
+    test "requires an Outcome", %{run: run, actor: actor} do
+      assert Runs.complete_visit(run.id, actor, %{}) == {:error, :outcome_required}
+      assert Runs.complete_visit(run.id, actor, %{"outcome" => ""}) == {:error, :outcome_required}
+
+      assert Runs.complete_visit(run.id, actor, %{"outcome" => "maybe"}) ==
+               {:error, :unknown_outcome}
+
+      assert [%Visit{completed_at: nil}] = Runs.get_run!(run.id).visits
+    end
+
+    test "requires an Artifact to reject", %{run: run, actor: actor} do
+      assert Runs.complete_visit(run.id, actor, %{"outcome" => "rejected", "artifact" => " "}) ==
+               {:error, :artifact_required}
+
+      assert [%Visit{completed_at: nil}] = Runs.get_run!(run.id).visits
+    end
+
+    test "a rejection records the Outcome and opens a new Visit on the target Node", %{
+      run: run,
+      actor: actor
+    } do
+      assert {:ok, "review"} =
+               Runs.complete_visit(run.id, actor, %{"outcome" => "rejected", "artifact" => "No."})
+
+      assert [first, second] = Runs.get_run!(run.id).visits
+      assert %Visit{node: "review", outcome: "rejected"} = first
+      assert first.artifact.body == "No."
+      assert %Visit{node: "review", outcome: nil, completed_at: nil} = second
+
+      assert {:ok, "done"} = Runs.complete_visit(run.id, actor, %{"outcome" => "approved"})
+      assert [_, %Visit{outcome: "approved", artifact: nil}, _] = Runs.get_run!(run.id).visits
     end
   end
 

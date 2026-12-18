@@ -1,7 +1,7 @@
 defmodule TaiichiWeb.RunLive.Show do
   use TaiichiWeb, :live_view
 
-  alias Taiichi.{Projects, Runs, Tasks}
+  alias Taiichi.{Projects, Reviews, Runs, Tasks}
 
   @impl true
   def render(assigns) do
@@ -45,6 +45,18 @@ defmodule TaiichiWeb.RunLive.Show do
           {@current.description}
         </p>
 
+        <div
+          :if={@run.status == "active" and @prior_artifacts != []}
+          id="prior-artifacts"
+          class="mt-6"
+        >
+          <p class="text-xs uppercase tracking-wide opacity-60">Earlier Artifacts</p>
+          <div :for={visit <- @prior_artifacts} class="mt-3">
+            <p class="font-mono text-xs opacity-60">{visit.node}</p>
+            <pre class="mt-1 whitespace-pre-wrap rounded bg-base-200 p-3 font-mono text-sm">{visit.artifact.body}</pre>
+          </div>
+        </div>
+
         <.form
           :if={@run.status == "active"}
           for={@form}
@@ -52,10 +64,29 @@ defmodule TaiichiWeb.RunLive.Show do
           phx-submit="complete"
           class="mt-6"
         >
+          <fieldset :if={@current.outcomes != []} id="outcomes" class="fieldset mb-2">
+            <legend class="label mb-1">Outcome</legend>
+            <div class="flex flex-wrap gap-4">
+              <label :for={outcome <- @current.outcomes} class="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name={@form[:outcome].name}
+                  value={outcome}
+                  checked={@form[:outcome].value == outcome}
+                  class="radio radio-sm"
+                />
+                <span class="font-mono text-sm">{outcome}</span>
+              </label>
+            </div>
+          </fieldset>
           <.input
             field={@form[:artifact]}
             type="textarea"
-            label="Artifact (Markdown, optional)"
+            label={
+              if "rejected" in @current.outcomes,
+                do: "Artifact (Markdown, required to reject)",
+                else: "Artifact (Markdown, optional)"
+            }
             rows="8"
             class="w-full textarea font-mono text-sm"
           />
@@ -72,7 +103,12 @@ defmodule TaiichiWeb.RunLive.Show do
             class="rounded-box border border-base-300 p-4"
           >
             <div class="flex items-baseline justify-between gap-4">
-              <span class="visit-node font-mono font-semibold">{visit.node}</span>
+              <span>
+                <span class="visit-node font-mono font-semibold">{visit.node}</span>
+                <span :if={visit.outcome} class="visit-outcome badge badge-sm ml-2 font-mono">
+                  {visit.outcome}
+                </span>
+              </span>
               <span class="text-xs opacity-60">
                 <%= if visit.completed_at do %>
                   <span class="visit-actor">{visit.actor && visit.actor.email}</span>
@@ -114,16 +150,30 @@ defmodule TaiichiWeb.RunLive.Show do
 
   @impl true
   def handle_event("complete", %{"visit" => params}, socket) do
-    %{run: run, current_scope: scope} = socket.assigns
+    %{run: run, current: current, current_scope: scope} = socket.assigns
 
-    socket =
-      case Runs.complete_visit(run.id, scope.user, params) do
-        {:ok, _node} -> socket
-        {:error, :not_active} -> put_flash(socket, :error, "This Run is no longer active.")
-        {:error, :outcome_required} -> put_flash(socket, :error, "Pick an Outcome.")
-      end
+    # Nodes with several successors are reviewed through the Review provider.
+    result =
+      if current.outcomes == [],
+        do: Runs.complete_visit(run.id, scope.user, params),
+        else: Reviews.submit_review(run.id, scope.user, params)
 
-    {:noreply, assign_run(socket, Runs.get_run!(run.id))}
+    case result do
+      {:ok, _node} ->
+        {:noreply, assign_run(socket, Runs.get_run!(run.id))}
+
+      {:error, :not_active} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "This Run is no longer active.")
+         |> assign_run(Runs.get_run!(run.id))}
+
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, error_message(reason))
+         |> assign(:form, to_form(params, as: :visit))}
+    end
   end
 
   def handle_event("abandon", _params, socket) do
@@ -139,10 +189,15 @@ defmodule TaiichiWeb.RunLive.Show do
      |> assign_run(Runs.get_run!(socket.assigns.run.id))}
   end
 
+  defp error_message(:outcome_required), do: "Pick an Outcome."
+  defp error_message(:unknown_outcome), do: "Pick one of this Node's Outcomes."
+  defp error_message(:artifact_required), do: "A rejection needs an Artifact."
+
   defp assign_run(socket, run) do
     socket
     |> assign(run: run, current: Runs.current(run))
-    |> assign(:form, to_form(%{"artifact" => ""}, as: :visit))
+    |> assign(:prior_artifacts, Enum.filter(run.visits, & &1.artifact))
+    |> assign(:form, to_form(%{"artifact" => "", "outcome" => nil}, as: :visit))
     |> stream(:visits, run.visits, reset: true)
   end
 end

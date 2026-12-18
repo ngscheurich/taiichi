@@ -46,9 +46,11 @@ defmodule Taiichi.Runs.Server do
 
   def handle_event({:call, from}, {:complete_visit, actor_id, params}, node, data) do
     case next_node(data.definition.nodes[node].next, params) do
-      {:ok, next} ->
+      {:ok, next, outcome} ->
         terminal? = data.definition.nodes[next].next == nil
-        {:ok, %{next_visit: visit}} = persist_completion(data, actor_id, params, next, terminal?)
+
+        {:ok, %{next_visit: visit}} =
+          persist_completion(data, actor_id, params, {outcome, next}, terminal?)
 
         if terminal? do
           {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
@@ -68,15 +70,28 @@ defmodule Taiichi.Runs.Server do
     {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
   end
 
-  # Outcomes (several successors) arrive with rejection.
-  defp next_node(next, _params) when is_binary(next), do: {:ok, next}
-  defp next_node(next, _params) when is_map(next), do: {:error, :outcome_required}
+  # A Node with several successors needs a known Outcome; `rejected` also
+  # needs an Artifact.
+  defp next_node(next, _params) when is_binary(next), do: {:ok, next, nil}
+
+  defp next_node(next, params) when is_map(next) do
+    outcome = params["outcome"]
+
+    cond do
+      blank?(outcome) -> {:error, :outcome_required}
+      not Map.has_key?(next, outcome) -> {:error, :unknown_outcome}
+      outcome == "rejected" and blank?(params["artifact"]) -> {:error, :artifact_required}
+      true -> {:ok, next[outcome], outcome}
+    end
+  end
+
+  defp blank?(value), do: not is_binary(value) or String.trim(value) == ""
 
   # Completes the open Visit, stores its Artifact and opens a Visit on `next`.
   # A Terminal Node's Visit is completed on arrival and completes the Run.
-  defp persist_completion(data, actor_id, params, next, terminal?) do
+  defp persist_completion(data, actor_id, params, {outcome, next}, terminal?) do
     now = DateTime.utc_now(:second)
-    completed = [completed_at: now, actor_id: actor_id]
+    completed = [completed_at: now, actor_id: actor_id, outcome: outcome]
 
     Multi.new()
     |> Multi.update_all(:visit, from(v in Visit, where: v.id == ^data.visit_id), set: completed)
