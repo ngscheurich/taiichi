@@ -9,6 +9,8 @@ defmodule Taiichi.RunsTest do
   nodes:
     plan:
       description: Put together an approach
+      next: implement
+    implement:
       next: done
     done: {}
   """
@@ -86,5 +88,53 @@ defmodule Taiichi.RunsTest do
              node: "plan",
              description: "Put together an approach"
            }
+  end
+
+  describe "complete_visit/3" do
+    setup %{factory: factory, project: project} do
+      {:ok, run} = Runs.start_run(project, "fix.md", factory)
+      %{run: run, actor: Taiichi.AccountsFixtures.user_fixture()}
+    end
+
+    test "records the Actor and Artifact and opens a Visit on the next Node", %{
+      run: run,
+      actor: actor
+    } do
+      assert {:ok, "implement"} =
+               Runs.complete_visit(run.id, actor, %{"artifact" => "# Plan\n\nDo it."})
+
+      assert Runs.current_node(run.id) == "implement"
+
+      assert [plan, implement] = Runs.get_run!(run.id).visits
+      assert plan.actor_id == actor.id
+      assert plan.completed_at
+      assert plan.artifact.body == "# Plan\n\nDo it."
+      assert %Visit{node: "implement", completed_at: nil} = implement
+    end
+
+    test "a blank Artifact is not stored", %{run: run, actor: actor} do
+      {:ok, _} = Runs.complete_visit(run.id, actor, %{"artifact" => "  "})
+
+      assert [%Visit{artifact: nil}, _] = Runs.get_run!(run.id).visits
+    end
+
+    test "reaching a Terminal Node completes the Run and stops its process", %{
+      run: run,
+      actor: actor
+    } do
+      pid = Runs.whereis(run.id)
+      ref = Process.monitor(pid)
+
+      {:ok, "implement"} = Runs.complete_visit(run.id, actor, %{})
+      assert {:ok, "done"} = Runs.complete_visit(run.id, actor, %{})
+
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+
+      run = Runs.get_run!(run.id)
+      assert run.status == "completed"
+      assert Enum.map(run.visits, & &1.node) == ["plan", "implement", "done"]
+      assert Enum.all?(run.visits, & &1.completed_at)
+      assert {:error, :not_active} = Runs.complete_visit(run.id, actor, %{})
+    end
   end
 end

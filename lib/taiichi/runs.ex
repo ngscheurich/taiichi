@@ -8,6 +8,7 @@ defmodule Taiichi.Runs do
 
   alias Ecto.Multi
   alias Taiichi.{Factories, Repo}
+  alias Taiichi.Accounts.User
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
   alias Taiichi.Runs.{Run, Server, Visit}
@@ -39,9 +40,11 @@ defmodule Taiichi.Runs do
     end
   end
 
-  @doc "Gets a Run with its Visits (oldest first) and Factory Version."
+  @doc "Gets a Run with its Visits (oldest first, with Actor and Artifact) and Factory Version."
   def get_run!(id) do
-    Run |> Repo.get!(id) |> Repo.preload([:visits, factory_version: :factory])
+    Run
+    |> Repo.get!(id)
+    |> Repo.preload(visits: [:actor, :artifact], factory_version: :factory)
   end
 
   @doc "Lists the Runs of the Project's Task at `task_path`, newest first."
@@ -64,6 +67,20 @@ defmodule Taiichi.Runs do
 
   @doc "Asks the Run's process for its current Node."
   def current_node(run_id), do: :gen_statem.call(Server.via(run_id), :current_node)
+
+  @doc """
+  Completes the Run's open Visit as `actor` through the Run's process, which
+  persists the transition before replying. `params` may carry `"artifact"`
+  (Markdown; blank means none). Returns `{:ok, next_node}`; reaching a
+  Terminal Node completes the Run and stops its process. Returns
+  `{:error, :not_active}` when the Run has no process.
+  """
+  def complete_visit(run_id, %User{} = actor, params) do
+    :gen_statem.call(Server.via(run_id), {:complete_visit, actor.id, params})
+  catch
+    :exit, {:noproc, _} -> {:error, :not_active}
+    :exit, {:normal, _} -> {:error, :not_active}
+  end
 
   @doc """
   The current Node of a Run loaded by `get_run!/1` or `list_runs/2`: the Node

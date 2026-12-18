@@ -13,6 +13,7 @@ defmodule Taiichi.Runs.Visit do
 
     belongs_to :run, Taiichi.Runs.Run
     belongs_to :actor, Taiichi.Accounts.User
+    has_one :artifact, Taiichi.Runs.Artifact
 
     timestamps(type: :utc_datetime, updated_at: false)
   end

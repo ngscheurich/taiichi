@@ -14,7 +14,8 @@ defmodule Taiichi.Runs.Server do
 
   alias Taiichi.Factories.Definition
   alias Taiichi.Repo
-  alias Taiichi.Runs.{Run, Visit}
+  alias Ecto.Multi
+  alias Taiichi.Runs.{Artifact, Run, Visit}
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -42,4 +43,62 @@ defmodule Taiichi.Runs.Server do
   def handle_event({:call, from}, :current_node, node, _data) do
     {:keep_state_and_data, [{:reply, from, node}]}
   end
+
+  def handle_event({:call, from}, {:complete_visit, actor_id, params}, node, data) do
+    case next_node(data.definition.nodes[node].next, params) do
+      {:ok, next} ->
+        terminal? = data.definition.nodes[next].next == nil
+        {:ok, %{next_visit: visit}} = persist_completion(data, actor_id, params, next, terminal?)
+
+        if terminal? do
+          {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
+        else
+          {:next_state, next, %{data | visit_id: visit.id}, [{:reply, from, {:ok, next}}]}
+        end
+
+      {:error, reason} ->
+        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+    end
+  end
+
+  # Outcomes (several successors) arrive with rejection.
+  defp next_node(next, _params) when is_binary(next), do: {:ok, next}
+  defp next_node(next, _params) when is_map(next), do: {:error, :outcome_required}
+
+  # Completes the open Visit, stores its Artifact and opens a Visit on `next`.
+  # A Terminal Node's Visit is completed on arrival and completes the Run.
+  defp persist_completion(data, actor_id, params, next, terminal?) do
+    now = DateTime.utc_now(:second)
+    completed = [completed_at: now, actor_id: actor_id]
+
+    Multi.new()
+    |> Multi.update_all(:visit, from(v in Visit, where: v.id == ^data.visit_id), set: completed)
+    |> insert_artifact(data.visit_id, params["artifact"])
+    |> Multi.insert(:next_visit, %Visit{
+      run_id: data.run_id,
+      node: next,
+      completed_at: if(terminal?, do: now),
+      actor_id: if(terminal?, do: actor_id)
+    })
+    |> then(fn multi ->
+      if terminal? do
+        Multi.update_all(multi, :run, from(r in Run, where: r.id == ^data.run_id),
+          set: [status: "completed", updated_at: now]
+        )
+      else
+        multi
+      end
+    end)
+    |> Repo.transaction()
+  end
+
+  defp insert_artifact(multi, visit_id, body) when is_binary(body) do
+    if String.trim(body) == "" do
+      multi
+    else
+      Multi.insert(multi, :artifact, %Artifact{visit_id: visit_id, body: body})
+    end
+  end
+
+  defp insert_artifact(multi, _visit_id, _body), do: multi
 end
