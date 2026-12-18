@@ -44,7 +44,7 @@ defmodule Taiichi.FactoriesTest do
 
       assert [^first, second] = Factories.list_factory_versions(factory)
       assert second.definition == changed
-      assert Factories.latest_definition(factory) == changed
+      assert Factories.latest_version(factory).definition == changed
     end
 
     test "refuses an invalid definition and creates no Factory Version" do

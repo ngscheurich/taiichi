@@ -47,7 +47,7 @@ defmodule TaiichiWeb.FactoryLive.Form do
 
   defp apply_action(socket, :edit, %{"id" => id}) do
     factory = Factories.get_factory!(id)
-    factory = %{factory | definition: Factories.latest_definition(factory)}
+    factory = %{factory | definition: Factories.latest_version(factory).definition}
 
     socket
     |> assign(:page_title, "Edit #{factory.name}")

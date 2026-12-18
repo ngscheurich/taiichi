@@ -26,17 +26,6 @@ defmodule Taiichi.Factories do
     )
   end
 
-  @doc "Returns the YAML of the Factory's latest Factory Version."
-  def latest_definition(%Factory{id: id}) do
-    Repo.one(
-      from v in FactoryVersion,
-        where: v.factory_id == ^id,
-        order_by: [desc: v.id],
-        limit: 1,
-        select: v.definition
-    )
-  end
-
   def change_factory(%Factory{} = factory, attrs \\ %{}) do
     Factory.changeset(factory, attrs)
   end
