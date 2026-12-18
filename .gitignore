@@ -39,3 +39,6 @@ npm-debug.log
 *.db
 *.db-*
 
+
+# Agent worktrees
+/.claude/worktrees/
