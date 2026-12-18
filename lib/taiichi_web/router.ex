@@ -52,6 +52,10 @@ defmodule TaiichiWeb.Router do
       on_mount: [{TaiichiWeb.UserAuth, :require_authenticated}] do
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+
+      live "/factories", FactoryLive.Index, :index
+      live "/factories/new", FactoryLive.Form, :new
+      live "/factories/:id/edit", FactoryLive.Form, :edit
     end
 
     post "/users/update-password", UserSessionController, :update_password
