@@ -45,12 +45,18 @@ defmodule TaiichiWeb.TaskLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/projects/#{project}")
 
-    assert has_element?(view, "#tasks a[href='/projects/#{project.id}/tasks/sub/fix.md']",
+    assert has_element?(
+             view,
+             "#tasks a[href='/projects/#{project.id}/tasks/sub/fix.md']",
              "Fix the widget"
            )
   end
 
-  test "a missing Task directory shows an empty state", %{conn: conn, project: project, tmp_dir: dir} do
+  test "a missing Task directory shows an empty state", %{
+    conn: conn,
+    project: project,
+    tmp_dir: dir
+  } do
     File.rm_rf!(dir)
 
     {:ok, view, _html} = live(conn, ~p"/projects/#{project}")

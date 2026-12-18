@@ -42,6 +42,7 @@ defmodule Taiichi.TasksTest do
     File.write!(Path.join(dir, "secret.md"), "# Secret\n")
 
     assert Tasks.get_task(Path.join(dir, "tasks"), "../secret.md") == {:error, :not_found}
+
     assert Tasks.get_task(Path.join(dir, "tasks"), Path.join(dir, "secret.md")) ==
              {:error, :not_found}
   end
