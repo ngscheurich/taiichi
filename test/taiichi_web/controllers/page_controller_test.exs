@@ -9,9 +9,9 @@ defmodule TaiichiWeb.PageControllerTest do
   describe "signed in" do
     setup :register_and_log_in_user
 
-    test "GET / renders the home page", %{conn: conn} do
+    test "GET / redirects to the Projects screen", %{conn: conn} do
       conn = get(conn, ~p"/")
-      assert html_response(conn, 200)
+      assert redirected_to(conn) == ~p"/projects"
     end
   end
 end

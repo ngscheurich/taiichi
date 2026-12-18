@@ -53,6 +53,9 @@ defmodule TaiichiWeb.Router do
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
 
+      live "/projects", ProjectLive.Index, :index
+      live "/projects/new", ProjectLive.Form, :new
+
       live "/factories", FactoryLive.Index, :index
       live "/factories/new", FactoryLive.Form, :new
       live "/factories/:id/edit", FactoryLive.Form, :edit
