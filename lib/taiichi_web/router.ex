@@ -17,12 +17,6 @@ defmodule TaiichiWeb.Router do
     plug :accepts, ["json"]
   end
 
-  scope "/", TaiichiWeb do
-    pipe_through :browser
-
-    get "/", PageController, :home
-  end
-
   # Other scopes may use custom stacks.
   # scope "/api", TaiichiWeb do
   #   pipe_through :api
@@ -47,8 +41,12 @@ defmodule TaiichiWeb.Router do
 
   ## Authentication routes
 
+  # Every app screen requires sign-in. Add LiveView routes to this
+  # live_session so they receive `@current_scope`.
   scope "/", TaiichiWeb do
     pipe_through [:browser, :require_authenticated_user]
+
+    get "/", PageController, :home
 
     live_session :require_authenticated_user,
       on_mount: [{TaiichiWeb.UserAuth, :require_authenticated}] do
