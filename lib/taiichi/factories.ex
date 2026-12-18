@@ -19,6 +19,13 @@ defmodule Taiichi.Factories do
     Repo.all(from v in FactoryVersion, where: v.factory_id == ^id, order_by: v.id)
   end
 
+  @doc "Returns the Factory's latest Factory Version."
+  def latest_version(%Factory{id: id}) do
+    Repo.one(
+      from v in FactoryVersion, where: v.factory_id == ^id, order_by: [desc: v.id], limit: 1
+    )
+  end
+
   @doc "Returns the YAML of the Factory's latest Factory Version."
   def latest_definition(%Factory{id: id}) do
     Repo.one(

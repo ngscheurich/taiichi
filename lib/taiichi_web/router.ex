@@ -58,6 +58,8 @@ defmodule TaiichiWeb.Router do
       live "/projects/:id", ProjectLive.Show, :show
       live "/projects/:id/tasks/*path", TaskLive.Show, :show
 
+      live "/runs/:id", RunLive.Show, :show
+
       live "/factories", FactoryLive.Index, :index
       live "/factories/new", FactoryLive.Form, :new
       live "/factories/:id/edit", FactoryLive.Form, :edit

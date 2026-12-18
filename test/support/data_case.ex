@@ -41,6 +41,18 @@ defmodule Taiichi.DataCase do
   end
 
   @doc """
+  Stops every Run process. Run processes live under the application's
+  supervisor, not the test's, so tests that start Runs call this `on_exit`.
+  """
+  def stop_run_processes do
+    for {_, pid, _, _} <- DynamicSupervisor.which_children(Taiichi.Runs.Supervisor) do
+      DynamicSupervisor.terminate_child(Taiichi.Runs.Supervisor, pid)
+    end
+
+    :ok
+  end
+
+  @doc """
   A helper that transforms changeset errors into a map of messages.
 
       assert {:error, changeset} = Accounts.create_user(%{password: "short"})

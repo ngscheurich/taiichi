@@ -1,0 +1,77 @@
+defmodule Taiichi.Runs do
+  @moduledoc """
+  Runs of Tasks through Factory Versions. Each active Run has a process
+  (`Taiichi.Runs.Server`) found by Run id; the database is the source of truth.
+  """
+
+  import Ecto.Query
+
+  alias Ecto.Multi
+  alias Taiichi.{Factories, Repo}
+  alias Taiichi.Factories.{Definition, Factory}
+  alias Taiichi.Projects.Project
+  alias Taiichi.Runs.{Run, Server, Visit}
+
+  @doc """
+  Starts a Run of the Task at `task_path` on the Factory's latest Factory
+  Version. The Run and its first Visit (on the `start` Node) are persisted
+  before its process starts and before this returns.
+  """
+  def start_run(%Project{} = project, task_path, %Factory{} = factory) do
+    version = Factories.latest_version(factory)
+    {:ok, definition} = Definition.parse(version.definition)
+
+    Multi.new()
+    |> Multi.insert(:run, %Run{
+      project_id: project.id,
+      factory_version_id: version.id,
+      task_path: task_path
+    })
+    |> Multi.insert(:visit, fn %{run: run} -> %Visit{run_id: run.id, node: definition.start} end)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{run: run}} ->
+        {:ok, _pid} = DynamicSupervisor.start_child(Taiichi.Runs.Supervisor, {Server, run.id})
+        {:ok, run}
+
+      {:error, _step, reason, _} ->
+        {:error, reason}
+    end
+  end
+
+  @doc "Gets a Run with its Visits (oldest first) and Factory Version."
+  def get_run!(id) do
+    Run |> Repo.get!(id) |> Repo.preload([:visits, factory_version: :factory])
+  end
+
+  @doc "Lists the Runs of the Project's Task at `task_path`, newest first."
+  def list_runs(%Project{id: project_id}, task_path) do
+    Repo.all(
+      from r in Run,
+        where: r.project_id == ^project_id and r.task_path == ^task_path,
+        order_by: [desc: r.id],
+        preload: [:visits, factory_version: :factory]
+    )
+  end
+
+  @doc "Returns the pid of the Run's process, or nil."
+  def whereis(run_id) do
+    case Registry.lookup(Taiichi.Runs.Registry, run_id) do
+      [{pid, _}] -> pid
+      [] -> nil
+    end
+  end
+
+  @doc "Asks the Run's process for its current Node."
+  def current_node(run_id), do: :gen_statem.call(Server.via(run_id), :current_node)
+
+  @doc """
+  The current Node of a Run loaded by `get_run!/1` or `list_runs/2`: the Node
+  of its latest Visit, with that Node's description.
+  """
+  def current(%Run{visits: visits, factory_version: version}) do
+    node = List.last(visits).node
+    {:ok, definition} = Definition.parse(version.definition)
+    %{node: node, description: definition.nodes[node].description}
+  end
+end

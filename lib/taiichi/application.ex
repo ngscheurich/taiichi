@@ -14,6 +14,8 @@ defmodule Taiichi.Application do
        repos: Application.fetch_env!(:taiichi, :ecto_repos), skip: skip_migrations?()},
       {DNSCluster, query: Application.get_env(:taiichi, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Taiichi.PubSub},
+      {Registry, keys: :unique, name: Taiichi.Runs.Registry},
+      {DynamicSupervisor, name: Taiichi.Runs.Supervisor, strategy: :one_for_one},
       # Start a worker by calling: Taiichi.Worker.start_link(arg)
       # {Taiichi.Worker, arg},
       # Start to serve requests, typically the last entry

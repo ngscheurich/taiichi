@@ -1,0 +1,96 @@
+defmodule TaiichiWeb.RunLiveTest do
+  use TaiichiWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+
+  alias Taiichi.{Factories, Projects, Runs}
+
+  @moduletag :tmp_dir
+
+  @definition """
+  start: plan
+  nodes:
+    plan:
+      description: Put together an approach
+      next: done
+    done: {}
+  """
+
+  setup :register_and_log_in_user
+
+  setup %{tmp_dir: dir} do
+    on_exit(&Taiichi.DataCase.stop_run_processes/0)
+
+    {:ok, simple} = Factories.create_factory(%{name: "Simple", definition: @definition})
+    {:ok, other} = Factories.create_factory(%{name: "Other", definition: @definition})
+
+    {:ok, project} =
+      Projects.create_project(%{name: "Taiichi", task_dir: dir, default_factory_id: simple.id})
+
+    File.write!(Path.join(dir, "fix.md"), "# Fix the widget\n")
+
+    %{project: project, simple: simple, other: other}
+  end
+
+  test "the Task page preselects the Project's default Factory", %{
+    conn: conn,
+    project: project,
+    simple: simple
+  } do
+    {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+
+    assert has_element?(view, "#start-run-form option[value='#{simple.id}'][selected]")
+  end
+
+  test "starting a Run opens the Run view on the start Node", %{
+    conn: conn,
+    project: project,
+    other: other
+  } do
+    {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+
+    {:ok, view, _html} =
+      view
+      |> form("#start-run-form", run: %{factory_id: other.id})
+      |> render_submit()
+      |> follow_redirect(conn)
+
+    assert has_element?(view, "#run-node", "plan")
+    assert has_element?(view, "#run-node-description", "Put together an approach")
+    refute has_element?(view, "#task-missing")
+
+    [run] = Runs.list_runs(project, "fix.md")
+    assert run.factory_version.factory_id == other.id
+    assert Runs.whereis(run.id)
+  end
+
+  test "the Task page lists concurrent Runs through different Factories", %{
+    conn: conn,
+    project: project,
+    simple: simple,
+    other: other
+  } do
+    {:ok, a} = Runs.start_run(project, "fix.md", simple)
+    {:ok, b} = Runs.start_run(project, "fix.md", other)
+
+    {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+
+    assert has_element?(view, "#runs-#{a.id} a[href='/runs/#{a.id}']", "Simple")
+    assert has_element?(view, "#runs-#{b.id} a[href='/runs/#{b.id}']", "Other")
+  end
+
+  test "the Run view warns when the Task file is missing and stays usable", %{
+    conn: conn,
+    project: project,
+    simple: simple,
+    tmp_dir: dir
+  } do
+    {:ok, run} = Runs.start_run(project, "fix.md", simple)
+    File.rm!(Path.join(dir, "fix.md"))
+
+    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+
+    assert has_element?(view, "#task-missing")
+    assert has_element?(view, "#run-node", "plan")
+  end
+end

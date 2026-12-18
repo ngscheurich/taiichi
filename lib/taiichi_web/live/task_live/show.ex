@@ -1,7 +1,7 @@
 defmodule TaiichiWeb.TaskLive.Show do
   use TaiichiWeb, :live_view
 
-  alias Taiichi.{Projects, Tasks}
+  alias Taiichi.{Factories, Projects, Runs, Tasks}
 
   @impl true
   def render(assigns) do
@@ -33,6 +33,47 @@ defmodule TaiichiWeb.TaskLive.Show do
             <span>This Task's file is missing from the Task directory.</span>
           </div>
       <% end %>
+
+      <section class="mt-10 space-y-4">
+        <h2 class="text-lg font-semibold">Runs</h2>
+
+        <.form
+          for={@form}
+          id="start-run-form"
+          phx-submit="start_run"
+          class="flex items-end gap-3"
+        >
+          <div class="grow">
+            <.input
+              field={@form[:factory_id]}
+              type="select"
+              label="Factory"
+              options={Enum.map(@factories, &{&1.name, &1.id})}
+            />
+          </div>
+          <.button variant="primary" phx-disable-with="Starting..." class="btn btn-primary mb-2">
+            <.icon name="hero-play" /> Start Run
+          </.button>
+        </.form>
+
+        <ul id="runs" phx-update="stream" class="divide-y divide-base-300">
+          <li id="runs-empty" class="hidden only:block py-6 text-sm opacity-70">
+            No Runs yet.
+          </li>
+          <li :for={{id, run} <- @streams.runs} id={id}>
+            <.link
+              navigate={~p"/runs/#{run}"}
+              class="flex items-center justify-between gap-4 py-3 px-2 rounded-lg transition-colors hover:bg-base-200"
+            >
+              <span class="font-medium">{run.factory_version.factory.name}</span>
+              <span class="flex items-center gap-3 text-sm">
+                <span class="font-mono opacity-80">{Runs.current(run).node}</span>
+                <span class="badge badge-sm">{run.status}</span>
+              </span>
+            </.link>
+          </li>
+        </ul>
+      </section>
     </Layouts.app>
     """
   end
@@ -52,6 +93,22 @@ defmodule TaiichiWeb.TaskLive.Show do
     {:ok,
      socket
      |> assign(:page_title, title)
-     |> assign(project: project, path: path, task: task)}
+     |> assign(project: project, path: path, task: task)
+     |> assign(:factories, Factories.list_factories())
+     |> assign(:form, to_form(%{"factory_id" => project.default_factory_id}, as: :run))
+     |> stream(:runs, Runs.list_runs(project, path))}
+  end
+
+  @impl true
+  def handle_event("start_run", %{"run" => %{"factory_id" => factory_id}}, socket) do
+    factory = Factories.get_factory!(factory_id)
+
+    case Runs.start_run(socket.assigns.project, socket.assigns.path, factory) do
+      {:ok, run} ->
+        {:noreply, push_navigate(socket, to: ~p"/runs/#{run}")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not start the Run.")}
+    end
   end
 end
