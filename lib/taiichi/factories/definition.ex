@@ -16,6 +16,25 @@ defmodule Taiichi.Factories.Definition do
           nodes: %{String.t() => %{description: String.t() | nil, next: next}}
         }
 
+  @rejection "rejected"
+
+  @doc "The Outcomes of `node`, sorted; `[]` unless it has several successors."
+  @spec outcomes(t(), String.t()) :: [String.t()]
+  def outcomes(%__MODULE__{nodes: nodes}, node) do
+    case nodes[node].next do
+      next when is_map(next) -> next |> Map.keys() |> Enum.sort()
+      _ -> []
+    end
+  end
+
+  @doc "Whether `node` is a Terminal Node: one without successors."
+  @spec terminal?(t(), String.t()) :: boolean()
+  def terminal?(%__MODULE__{nodes: nodes}, node), do: nodes[node].next == nil
+
+  @doc "Whether `outcome` is the rejection Outcome, which requires an Artifact."
+  @spec rejection?(String.t() | nil) :: boolean()
+  def rejection?(outcome), do: outcome == @rejection
+
   @spec parse(String.t()) :: {:ok, t()} | {:error, [String.t()]}
   def parse(yaml) when is_binary(yaml) do
     case YamlElixir.read_from_string(yaml) do

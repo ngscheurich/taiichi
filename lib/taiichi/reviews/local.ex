@@ -8,5 +8,6 @@ defmodule Taiichi.Reviews.Local do
   alias Taiichi.Runs
 
   @impl true
-  def submit_review(run_id, actor, params), do: Runs.complete_visit(run_id, actor, params)
+  def submit_review(scope, run_id, visit_id, params),
+    do: Runs.complete_visit(scope, run_id, visit_id, params)
 end

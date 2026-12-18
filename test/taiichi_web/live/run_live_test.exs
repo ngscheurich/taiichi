@@ -194,26 +194,44 @@ defmodule TaiichiWeb.RunLiveTest do
       assert [_, _, %{completed_at: nil}] = Runs.get_run!(run.id).visits
     end
 
+    test "submitting a Visit completed elsewhere refreshes the Run instead", %{
+      conn: conn,
+      run: run
+    } do
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+
+      elsewhere = Taiichi.AccountsFixtures.user_scope_fixture()
+      {:ok, "implement"} = Taiichi.DataCase.complete_open_visit(elsewhere, run.id, %{})
+
+      complete(view, %{artifact: "Stale plan"})
+
+      assert has_element?(view, "#flash-error")
+      assert has_element?(view, "#run-node", "implement")
+
+      assert [%{artifact: nil}, %{node: "implement", completed_at: nil}] =
+               Runs.get_run!(run.id).visits
+    end
+
     test "is taken from plan to done through a rejection loop", %{
       conn: conn,
       run: run,
       user: user
     } do
       {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
-      refute has_element?(view, "#prior-artifacts")
+      refute has_element?(view, "#visits .visit-artifact")
 
       complete(view, %{artifact: "Use a hammer."})
       assert has_element?(view, "#run-node", "implement")
-      assert has_element?(view, "#prior-artifacts", "Use a hammer.")
+      assert has_element?(view, "#visits .visit-artifact", "Use a hammer.")
 
       complete(view, %{artifact: "Hammered it."})
       assert has_element?(view, "#run-node", "review")
-      assert has_element?(view, "#prior-artifacts", "Use a hammer.")
-      assert has_element?(view, "#prior-artifacts", "Hammered it.")
+      assert has_element?(view, "#visits .visit-artifact", "Use a hammer.")
+      assert has_element?(view, "#visits .visit-artifact", "Hammered it.")
 
       complete(view, %{outcome: "rejected", artifact: "Tests are missing."})
       assert has_element?(view, "#run-node", "implement")
-      assert has_element?(view, "#prior-artifacts", "Tests are missing.")
+      assert has_element?(view, "#visits .visit-artifact", "Tests are missing.")
 
       complete(view, %{artifact: "Added tests."})
       complete(view, %{outcome: "approved", artifact: ""})
@@ -222,7 +240,7 @@ defmodule TaiichiWeb.RunLiveTest do
       refute has_element?(view, "#complete-visit-form")
 
       run = Runs.get_run!(run.id)
-      assert run.status == "completed"
+      assert run.status == :completed
       assert Runs.whereis(run.id) == nil
 
       assert Enum.map(run.visits, &{&1.node, &1.outcome}) == [

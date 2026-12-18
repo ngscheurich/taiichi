@@ -86,6 +86,7 @@ defmodule TaiichiWeb do
       import Phoenix.HTML
       # Core UI components
       import TaiichiWeb.CoreComponents
+      import TaiichiWeb.Paths, only: [task_path: 2]
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

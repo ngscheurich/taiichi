@@ -52,6 +52,12 @@ defmodule Taiichi.DataCase do
     :ok
   end
 
+  @doc "Completes the Run's open Visit, whichever it is."
+  def complete_open_visit(scope, run_id, params) do
+    visit_id = Taiichi.Runs.current_step(Taiichi.Runs.get_run!(run_id)).visit_id
+    Taiichi.Runs.complete_visit(scope, run_id, visit_id, params)
+  end
+
   @doc """
   A helper that transforms changeset errors into a map of messages.
 

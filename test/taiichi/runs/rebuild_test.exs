@@ -25,7 +25,7 @@ defmodule Taiichi.Runs.RebuildTest do
         default_factory_id: factory.id
       })
 
-    %{factory: factory, project: project, actor: Taiichi.AccountsFixtures.user_fixture()}
+    %{factory: factory, project: project, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
   end
 
   # A restart loses every process but keeps the database.
@@ -34,13 +34,13 @@ defmodule Taiichi.Runs.RebuildTest do
     Runs.rebuild_runs()
   end
 
-  test "rebuilds a process for each active Run only", %{factory: f, project: p, actor: actor} do
+  test "rebuilds a process for each active Run only", %{factory: f, project: p, scope: scope} do
     {:ok, active} = Runs.start_run(p, "a.md", f)
     {:ok, abandoned} = Runs.start_run(p, "b.md", f)
     {:ok, completed} = Runs.start_run(p, "c.md", f)
     {:ok, _} = Runs.abandon_run(abandoned.id)
-    {:ok, _} = Runs.complete_visit(completed.id, actor, %{})
-    {:ok, "done"} = Runs.complete_visit(completed.id, actor, %{})
+    {:ok, _} = complete_open_visit(scope, completed.id, %{})
+    {:ok, "done"} = complete_open_visit(scope, completed.id, %{})
 
     restart()
 
@@ -52,22 +52,22 @@ defmodule Taiichi.Runs.RebuildTest do
   test "a rebuilt Run continues on the same Node and Visit", %{
     factory: f,
     project: p,
-    actor: actor
+    scope: scope
   } do
     {:ok, run} = Runs.start_run(p, "a.md", f)
-    {:ok, "implement"} = Runs.complete_visit(run.id, actor, %{})
+    {:ok, "implement"} = complete_open_visit(scope, run.id, %{})
     open_visit = run.id |> Runs.get_run!() |> Map.fetch!(:visits) |> List.last()
 
     restart()
 
-    assert Runs.current_node(run.id) == "implement"
-    assert {:ok, "done"} = Runs.complete_visit(run.id, actor, %{"artifact" => "shipped"})
+    assert Runs.current_node(run.id) == {:ok, "implement"}
+    assert {:ok, "done"} = complete_open_visit(scope, run.id, %{"artifact" => "shipped"})
 
     visits = Runs.get_run!(run.id).visits
     assert Enum.map(visits, & &1.node) == ["plan", "implement", "done"]
     assert Enum.at(visits, 1).id == open_visit.id
     assert Enum.at(visits, 1).artifact.body == "shipped"
-    assert Runs.get_run!(run.id).status == "completed"
+    assert Runs.get_run!(run.id).status == :completed
   end
 
   test "a rebuilt Run can be abandoned", %{factory: f, project: p} do
@@ -75,8 +75,31 @@ defmodule Taiichi.Runs.RebuildTest do
 
     restart()
 
-    assert {:ok, %{status: "abandoned"}} = Runs.abandon_run(run.id)
+    assert {:ok, %{status: :abandoned}} = Runs.abandon_run(run.id)
     assert Runs.whereis(run.id) == nil
+  end
+
+  test "rebuilding starts the other active Runs when one cannot start", %{
+    factory: f,
+    project: p
+  } do
+    {:ok, good} = Runs.start_run(p, "a.md", f)
+    version = Taiichi.Factories.latest_version(f)
+    # An active Run with no Visit has nothing to resume on.
+    broken =
+      Repo.insert!(%Taiichi.Runs.Run{
+        project_id: p.id,
+        factory_version_id: version.id,
+        task_path: "b.md"
+      })
+
+    stop_run_processes()
+
+    {result, _log} = ExUnit.CaptureLog.with_log(&Runs.rebuild_runs/0)
+
+    assert result == :ok
+    assert is_pid(Runs.whereis(good.id))
+    assert Runs.whereis(broken.id) == nil
   end
 
   test "rebuilding leaves already running Runs alone", %{factory: f, project: p} do
@@ -86,5 +109,35 @@ defmodule Taiichi.Runs.RebuildTest do
     Runs.rebuild_runs()
 
     assert Runs.whereis(run.id) == pid
+  end
+
+  test "a restart of the Runs supervisor rebuilds every active Run", %{factory: f, project: p} do
+    {:ok, run} = Runs.start_run(p, "a.md", f)
+    rebuild = Application.get_env(:taiichi, :rebuild_runs)
+    Application.put_env(:taiichi, :rebuild_runs, true)
+    on_exit(fn -> Application.put_env(:taiichi, :rebuild_runs, rebuild) end)
+
+    supervisor = Process.whereis(Taiichi.Runs.Supervisor)
+    ref = Process.monitor(supervisor)
+    Process.exit(supervisor, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}
+
+    await_rebuild()
+
+    assert Runs.current_node(run.id) == {:ok, "plan"}
+  end
+
+  # Waits for the rebuild that follows a restart of the Runs supervisor.
+  defp await_rebuild do
+    _ = :sys.get_state(Taiichi.Runs.Supervision)
+
+    case List.keyfind(Supervisor.which_children(Taiichi.Runs.Supervision), :rebuild_runs, 0) do
+      {_, pid, _, _} when is_pid(pid) ->
+        ref = Process.monitor(pid)
+        assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+
+      _ ->
+        :ok
+    end
   end
 end

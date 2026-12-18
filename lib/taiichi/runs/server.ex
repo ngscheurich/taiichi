@@ -5,16 +5,18 @@ defmodule Taiichi.Runs.Server do
 
   A `:gen_statem` whose state is the current Node's name, so each transition
   to a new Visit is a state change. It loads everything from the database in
-  `init/1`, so a restart (or a rebuild on boot) needs only the Run id. Every
+  `init/1`, so a restart (or a rebuild) needs only the Run id. Every
   transition must be persisted before it is acknowledged.
   """
   @behaviour :gen_statem
 
   import Ecto.Query
 
+  require Logger
+
   alias Taiichi.Factories.Definition
-  alias Taiichi.Repo
   alias Ecto.Multi
+  alias Taiichi.Repo
   alias Taiichi.Runs.{Artifact, Run, Visit}
 
   def child_spec(run_id) do
@@ -41,51 +43,85 @@ defmodule Taiichi.Runs.Server do
 
   @impl true
   def handle_event({:call, from}, :current_node, node, _data) do
-    {:keep_state_and_data, [{:reply, from, node}]}
+    {:keep_state_and_data, [{:reply, from, {:ok, node}}]}
   end
 
-  def handle_event({:call, from}, {:complete_visit, actor_id, params}, node, data) do
-    case next_node(data.definition.nodes[node].next, params) do
-      {:ok, next, outcome} ->
-        terminal? = data.definition.nodes[next].next == nil
+  def handle_event({:call, from}, {:complete_visit, _actor_id, visit_id, _params}, _node, data)
+      when visit_id != data.visit_id do
+    {:keep_state_and_data, [{:reply, from, {:error, :stale_visit}}]}
+  end
 
-        {:ok, %{next_visit: visit}} =
-          persist_completion(data, actor_id, params, {outcome, next}, terminal?)
-
-        if terminal? do
-          {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
-        else
-          {:next_state, next, %{data | visit_id: visit.id}, [{:reply, from, {:ok, next}}]}
-        end
-
-      {:error, reason} ->
-        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+  def handle_event({:call, from}, {:complete_visit, actor_id, _visit_id, params}, node, data) do
+    with {:ok, next, outcome} <- next_node(data.definition, node, params),
+         terminal? = Definition.terminal?(data.definition, next),
+         {:ok, %{next_visit: visit}} <-
+           persist_completion(data, actor_id, params, {outcome, next}, terminal?) do
+      if terminal? do
+        {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
+      else
+        {:next_state, next, %{data | visit_id: visit.id}, [{:reply, from, {:ok, next}}]}
+      end
+    else
+      {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
     end
   end
 
   def handle_event({:call, from}, :abandon, _node, data) do
-    {:ok, run} =
-      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: "abandoned") |> Repo.update()
+    abandon = fn ->
+      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: :abandoned) |> Repo.update()
+    end
 
-    {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+    case persist(abandon) do
+      {:ok, run} -> {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+      {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+    end
   end
 
-  # A Node with several successors needs a known Outcome; `rejected` also
+  # A Node with several successors needs a known Outcome; a rejection also
   # needs an Artifact.
-  defp next_node(next, _params) when is_binary(next), do: {:ok, next, nil}
+  defp next_node(definition, node, params) do
+    case definition.nodes[node].next do
+      next when is_binary(next) -> {:ok, next, nil}
+      next -> pick_outcome(next, params)
+    end
+  end
 
-  defp next_node(next, params) when is_map(next) do
+  defp pick_outcome(next, params) do
     outcome = params["outcome"]
 
     cond do
-      blank?(outcome) -> {:error, :outcome_required}
-      not Map.has_key?(next, outcome) -> {:error, :unknown_outcome}
-      outcome == "rejected" and blank?(params["artifact"]) -> {:error, :artifact_required}
-      true -> {:ok, next[outcome], outcome}
+      blank?(outcome) ->
+        {:error, :outcome_required}
+
+      not Map.has_key?(next, outcome) ->
+        {:error, :unknown_outcome}
+
+      Definition.rejection?(outcome) and blank?(params["artifact"]) ->
+        {:error, :artifact_required}
+
+      true ->
+        {:ok, next[outcome], outcome}
     end
   end
 
   defp blank?(value), do: not is_binary(value) or String.trim(value) == ""
+
+  # Runs a write, turning a raised database error into `{:error, reason}` so
+  # the process keeps its state and the caller gets an answer.
+  defp persist(fun) do
+    case fun.() do
+      {:ok, result} -> {:ok, result}
+      {:error, _step, reason, _changes} -> {:error, reason}
+      {:error, reason} -> {:error, reason}
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "Run persistence failed: " <> Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      {:error, :persistence_failed}
+  end
 
   # Completes the open Visit, stores its Artifact and opens a Visit on `next`.
   # A Terminal Node's Visit is completed on arrival and completes the Run.
@@ -105,13 +141,13 @@ defmodule Taiichi.Runs.Server do
     |> then(fn multi ->
       if terminal? do
         Multi.update_all(multi, :run, from(r in Run, where: r.id == ^data.run_id),
-          set: [status: "completed", updated_at: now]
+          set: [status: :completed, updated_at: now]
         )
       else
         multi
       end
     end)
-    |> Repo.transaction()
+    |> then(&persist(fn -> Repo.transaction(&1) end))
   end
 
   defp insert_artifact(multi, visit_id, body) when is_binary(body) do

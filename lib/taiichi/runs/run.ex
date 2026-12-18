@@ -1,14 +1,14 @@
 defmodule Taiichi.Runs.Run do
   @moduledoc """
-  One pass of a Task through one Factory Version. `status` is `"active"`,
-  `"completed"` or `"abandoned"`. The Task is stored only as its path; its
+  One pass of a Task through one Factory Version. `status` is `:active`,
+  `:completed` or `:abandoned`. The Task is stored only as its path; its
   title and description are read on demand.
   """
   use Ecto.Schema
 
   schema "runs" do
     field :task_path, :string
-    field :status, :string, default: "active"
+    field :status, Ecto.Enum, values: [:active, :completed, :abandoned], default: :active
 
     belongs_to :project, Taiichi.Projects.Project
     belongs_to :factory_version, Taiichi.Factories.FactoryVersion

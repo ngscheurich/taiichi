@@ -16,14 +16,12 @@ defmodule Taiichi.Application do
         {DNSCluster, query: Application.get_env(:taiichi, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: Taiichi.PubSub},
         {Registry, keys: :unique, name: Taiichi.Runs.Registry},
-        {DynamicSupervisor, name: Taiichi.Runs.Supervisor, strategy: :one_for_one},
-        rebuild_runs(),
+        Taiichi.Runs.Supervision,
         # Start a worker by calling: Taiichi.Worker.start_link(arg)
         # {Taiichi.Worker, arg},
         # Start to serve requests, typically the last entry
         TaiichiWeb.Endpoint
       ]
-      |> Enum.reject(&is_nil/1)
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
@@ -37,14 +35,6 @@ defmodule Taiichi.Application do
   def config_change(changed, _new, removed) do
     TaiichiWeb.Endpoint.config_change(changed, removed)
     :ok
-  end
-
-  # Restarts the process of each active Run. Off in test, where the SQL sandbox
-  # is not yet checked out at boot.
-  defp rebuild_runs do
-    if Application.get_env(:taiichi, :rebuild_runs_on_boot, true) do
-      Supervisor.child_spec({Task, &Taiichi.Runs.rebuild_runs/0}, id: :rebuild_runs)
-    end
   end
 
   defp skip_migrations?() do

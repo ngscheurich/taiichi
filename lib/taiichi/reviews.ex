@@ -8,5 +8,5 @@ defmodule Taiichi.Reviews do
 
   @provider Local
 
-  defdelegate submit_review(run_id, actor, params), to: @provider
+  defdelegate submit_review(scope, run_id, visit_id, params), to: @provider
 end

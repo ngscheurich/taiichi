@@ -13,7 +13,7 @@ defmodule TaiichiWeb.TaskLive.Show do
             <span id="task-title">{task.title}</span>
             <:subtitle><span class="font-mono text-xs">{task.path}</span></:subtitle>
             <:actions>
-              <.button navigate={~p"/projects/#{@project}"}>
+              <.button id="back-to-project" navigate={~p"/projects/#{@project}"}>
                 <.icon name="hero-arrow-left" /> {@project.name}
               </.button>
             </:actions>
@@ -23,12 +23,16 @@ defmodule TaiichiWeb.TaskLive.Show do
           <.header>
             {@path}
             <:actions>
-              <.button navigate={~p"/projects/#{@project}"}>
+              <.button id="back-to-project" navigate={~p"/projects/#{@project}"}>
                 <.icon name="hero-arrow-left" /> {@project.name}
               </.button>
             </:actions>
           </.header>
-          <div id="task-missing" role="alert" class="alert alert-warning">
+          <div
+            id="task-missing"
+            role="alert"
+            class="flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm"
+          >
             <.icon name="hero-exclamation-triangle" />
             <span>This Task's file is missing from the Task directory.</span>
           </div>
@@ -51,9 +55,11 @@ defmodule TaiichiWeb.TaskLive.Show do
               options={Enum.map(@factories, &{&1.name, &1.id})}
             />
           </div>
-          <.button variant="primary" phx-disable-with="Starting..." class="btn btn-primary mb-2">
-            <.icon name="hero-play" /> Start Run
-          </.button>
+          <div class="mb-2">
+            <.button id="start-run" variant="primary" phx-disable-with="Starting...">
+              <.icon name="hero-play" /> Start Run
+            </.button>
+          </div>
         </.form>
 
         <ul id="runs" phx-update="stream" class="divide-y divide-base-300">
@@ -67,8 +73,13 @@ defmodule TaiichiWeb.TaskLive.Show do
             >
               <span class="font-medium">{run.factory_version.factory.name}</span>
               <span class="flex items-center gap-3 text-sm">
-                <span class="font-mono opacity-80">{Runs.current(run).node}</span>
-                <span class="badge badge-sm">{run.status}</span>
+                <span class="font-mono opacity-80">{Runs.latest_node(run)}</span>
+                <span class={[
+                  "rounded-full px-2 py-0.5 text-xs",
+                  status_class(run.status)
+                ]}>
+                  {run.status}
+                </span>
               </span>
             </.link>
           </li>
@@ -83,12 +94,7 @@ defmodule TaiichiWeb.TaskLive.Show do
     project = Projects.get_project!(id)
     path = Path.join(segments)
     task = Tasks.get_task(project.task_dir, path)
-
-    title =
-      case task do
-        {:ok, t} -> t.title
-        _ -> path
-      end
+    title = Tasks.title(task, path)
 
     {:ok,
      socket
@@ -111,4 +117,8 @@ defmodule TaiichiWeb.TaskLive.Show do
         {:noreply, put_flash(socket, :error, "Could not start the Run.")}
     end
   end
+
+  defp status_class(:active), do: "bg-primary/15 text-primary"
+  defp status_class(:completed), do: "bg-success/15 text-success"
+  defp status_class(:abandoned), do: "bg-base-200 opacity-70"
 end

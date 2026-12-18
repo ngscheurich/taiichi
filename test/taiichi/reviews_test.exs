@@ -26,18 +26,23 @@ defmodule Taiichi.ReviewsTest do
       })
 
     {:ok, run} = Runs.start_run(project, "fix.md", factory)
-    %{run: run, actor: Taiichi.AccountsFixtures.user_fixture()}
+    %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
   end
 
   test "the Local Review provider completes the open Visit with the Outcome", %{
     run: run,
-    actor: actor
+    scope: scope
   } do
-    assert Reviews.submit_review(run.id, actor, %{"outcome" => "rejected"}) ==
+    [visit] = Runs.get_run!(run.id).visits
+
+    assert Reviews.submit_review(scope, run.id, visit.id, %{"outcome" => "rejected"}) ==
              {:error, :artifact_required}
 
     assert {:ok, "done"} =
-             Reviews.submit_review(run.id, actor, %{"outcome" => "approved", "artifact" => "LGTM"})
+             Reviews.submit_review(scope, run.id, visit.id, %{
+               "outcome" => "approved",
+               "artifact" => "LGTM"
+             })
 
     assert [%{outcome: "approved", artifact: %{body: "LGTM"}}, _] = Runs.get_run!(run.id).visits
   end
