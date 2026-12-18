@@ -4,7 +4,8 @@ defmodule Taiichi.Factories.Definition do
 
   `parse/1` returns `{:ok, definition}` or `{:error, errors}`, where each error
   is a string addressed by its path in the YAML, such as
-  `nodes.review.next.approved: unknown node "dne"`.
+  `nodes.review.next.approved: unknown node "dne"`. Graph checks (unreachable
+  Nodes, no reachable Terminal Node) run only once the structure is valid.
   """
 
   defstruct [:start, nodes: %{}]
@@ -29,8 +30,15 @@ defmodule Taiichi.Factories.Definition do
 
     errors =
       case nodes do
-        {:error, errors} -> start_errors(doc["start"], nil) ++ errors
-        {:ok, nodes} -> start_errors(doc["start"], nodes) ++ next_errors(nodes)
+        {:error, errors} ->
+          start_errors(doc["start"], nil) ++ errors
+
+        {:ok, nodes} ->
+          with_graph_errors(
+            start_errors(doc["start"], nodes) ++ next_errors(nodes),
+            doc["start"],
+            nodes
+          )
       end
 
     case errors do
@@ -97,6 +105,33 @@ defmodule Taiichi.Factories.Definition do
         {path, target} <- targets(name, next),
         not Map.has_key?(nodes, target) do
       ~s(#{path}: unknown node "#{target}")
+    end
+  end
+
+  defp with_graph_errors([], start, nodes), do: graph_errors(start, nodes)
+  defp with_graph_errors(errors, _start, _nodes), do: errors
+
+  defp graph_errors(start, nodes) do
+    reachable = reachable(nodes, [start], MapSet.new())
+
+    unreachable =
+      for name <- nodes |> Map.keys() |> Enum.sort(), name not in reachable do
+        "nodes.#{name}: unreachable from start"
+      end
+
+    if Enum.any?(reachable, &is_nil(nodes[&1].next)),
+      do: unreachable,
+      else: unreachable ++ ["start: no Terminal Node is reachable"]
+  end
+
+  defp reachable(_nodes, [], seen), do: seen
+
+  defp reachable(nodes, [name | rest], seen) do
+    if name in seen do
+      reachable(nodes, rest, seen)
+    else
+      successors = for {_path, target} <- targets(name, nodes[name].next), do: target
+      reachable(nodes, successors ++ rest, MapSet.put(seen, name))
     end
   end
 

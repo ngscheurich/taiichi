@@ -121,4 +121,47 @@ defmodule Taiichi.Factories.DefinitionTest do
     assert {:error, ["definition must be a mapping"]} = Definition.parse("- a\n")
     assert {:error, ["start: is required", "nodes: is required"]} = Definition.parse("")
   end
+
+  test "rejects a Node unreachable from start" do
+    yaml = """
+    start: a
+    nodes:
+      a:
+        next: done
+      orphan:
+        next: done
+      done:
+    """
+
+    assert {:error, ["nodes.orphan: unreachable from start"]} = Definition.parse(yaml)
+  end
+
+  test "rejects a Factory with no reachable Terminal Node" do
+    yaml = """
+    start: a
+    nodes:
+      a:
+        next: b
+      b:
+        next: a
+    """
+
+    assert {:error, ["start: no Terminal Node is reachable"]} = Definition.parse(yaml)
+  end
+
+  test "accepts a rejection loop when a Terminal Node is reachable" do
+    yaml = """
+    start: implement
+    nodes:
+      implement:
+        next: review
+      review:
+        next:
+          approved: done
+          rejected: implement
+      done:
+    """
+
+    assert {:ok, _definition} = Definition.parse(yaml)
+  end
 end
