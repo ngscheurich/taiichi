@@ -67,14 +67,11 @@ defmodule Taiichi.AccountsTest do
       assert "should be at most 160 character(s)" in errors_on(changeset).email
     end
 
-    test "validates email uniqueness" do
-      %{email: email} = user_fixture()
-      {:error, changeset} = Accounts.register_user(%{email: email})
-      assert "has already been taken" in errors_on(changeset).email
+    test "refuses to register a second user" do
+      user_fixture()
 
-      # Now try with the uppercased email too, to check that email case is ignored.
-      {:error, changeset} = Accounts.register_user(%{email: String.upcase(email)})
-      assert "has already been taken" in errors_on(changeset).email
+      assert {:error, :registration_closed} =
+               Accounts.register_user(valid_user_attributes())
     end
 
     test "registers users without password" do

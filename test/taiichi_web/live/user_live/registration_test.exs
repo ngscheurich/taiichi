@@ -50,19 +50,20 @@ defmodule TaiichiWeb.UserLive.RegistrationTest do
                ~r/An email was sent to .*, please access it to confirm your account/
     end
 
-    test "renders errors for duplicated email", %{conn: conn} do
+    test "redirects to log in when a user registers first elsewhere", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/users/register")
+      user_fixture()
 
-      user = user_fixture(%{email: "test@email.com"})
+      assert {:error, {:live_redirect, %{to: "/users/log-in"}}} =
+               lv
+               |> form("#registration_form", user: valid_user_attributes())
+               |> render_submit()
+    end
 
-      result =
-        lv
-        |> form("#registration_form",
-          user: %{"email" => user.email}
-        )
-        |> render_submit()
+    test "redirects to log in once a user exists", %{conn: conn} do
+      user_fixture()
 
-      assert result =~ "has already been taken"
+      assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/users/register")
     end
   end
 

@@ -18,13 +18,12 @@ defmodule Taiichi.AccountsFixtures do
     })
   end
 
+  # Inserts directly because `Accounts.register_user/1` admits only the
+  # first user, and some tests need several.
   def unconfirmed_user_fixture(attrs \\ %{}) do
-    {:ok, user} =
-      attrs
-      |> valid_user_attributes()
-      |> Accounts.register_user()
-
-    user
+    %Accounts.User{}
+    |> Accounts.User.email_changeset(valid_user_attributes(attrs))
+    |> Taiichi.Repo.insert!()
   end
 
   def user_fixture(attrs \\ %{}) do

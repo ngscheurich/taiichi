@@ -63,7 +63,14 @@ defmodule Taiichi.Accounts do
   ## User registration
 
   @doc """
-  Registers a user.
+  Returns whether a user may still register.
+
+  Taiichi has a single user, so registration closes once one exists.
+  """
+  def registration_open?, do: not Repo.exists?(User)
+
+  @doc """
+  Registers the single user.
 
   ## Examples
 
@@ -73,11 +80,18 @@ defmodule Taiichi.Accounts do
       iex> register_user(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
 
+      iex> register_user(%{field: value})  # a user already exists
+      {:error, :registration_closed}
+
   """
   def register_user(attrs) do
-    %User{}
-    |> User.email_changeset(attrs)
-    |> Repo.insert()
+    if registration_open?() do
+      %User{}
+      |> User.email_changeset(attrs)
+      |> Repo.insert()
+    else
+      {:error, :registration_closed}
+    end
   end
 
   ## Settings

@@ -49,9 +49,20 @@ defmodule TaiichiWeb.UserLive.Registration do
   end
 
   def mount(_params, _session, socket) do
+    if Accounts.registration_open?() do
+      {:ok, mount_form(socket), temporary_assigns: [form: nil]}
+    else
+      {:ok,
+       socket
+       |> put_flash(:info, "Taiichi already has a user. Log in instead.")
+       |> redirect(to: ~p"/users/log-in")}
+    end
+  end
+
+  defp mount_form(socket) do
     changeset = Accounts.change_user_email(%User{}, %{}, validate_unique: false)
 
-    {:ok, assign_form(socket, changeset), temporary_assigns: [form: nil]}
+    assign_form(socket, changeset)
   end
 
   @impl true
@@ -74,6 +85,12 @@ defmodule TaiichiWeb.UserLive.Registration do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_form(socket, changeset)}
+
+      {:error, :registration_closed} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Taiichi already has a user. Log in instead.")
+         |> push_navigate(to: ~p"/users/log-in")}
     end
   end
 
