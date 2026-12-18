@@ -42,4 +42,11 @@ defmodule Taiichi.Runs.Server do
   def handle_event({:call, from}, :current_node, node, _data) do
     {:keep_state_and_data, [{:reply, from, node}]}
   end
+
+  def handle_event({:call, from}, :abandon, _node, data) do
+    {:ok, run} =
+      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: "abandoned") |> Repo.update()
+
+    {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+  end
 end
