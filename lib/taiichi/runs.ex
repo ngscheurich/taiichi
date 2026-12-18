@@ -40,6 +40,19 @@ defmodule Taiichi.Runs do
     end
   end
 
+  @doc """
+  Starts a process for each active Run that lacks one. Each process loads its
+  Run from the database, so it resumes on its open Visit. Called on boot.
+  """
+  def rebuild_runs do
+    for id <- Repo.all(from r in Run, where: r.status == "active", select: r.id),
+        whereis(id) == nil do
+      {:ok, _pid} = DynamicSupervisor.start_child(Taiichi.Runs.Supervisor, {Server, id})
+    end
+
+    :ok
+  end
+
   @doc "Gets a Run with its Visits (oldest first, with Actor and Artifact) and Factory Version."
   def get_run!(id) do
     Run
