@@ -65,6 +65,16 @@ defmodule Taiichi.Runs do
     end
   end
 
+  @doc """
+  Abandons an active Run. Its process persists the abandonment, replies, then
+  stops. Returns `{:error, :not_active}` when the Run has no process.
+  """
+  def abandon_run(run_id) do
+    :gen_statem.call(Server.via(run_id), :abandon)
+  catch
+    :exit, {:noproc, _} -> {:error, :not_active}
+  end
+
   @doc "Asks the Run's process for its current Node."
   def current_node(run_id), do: :gen_statem.call(Server.via(run_id), :current_node)
 

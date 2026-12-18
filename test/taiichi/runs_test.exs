@@ -137,4 +137,35 @@ defmodule Taiichi.RunsTest do
       assert {:error, :not_active} = Runs.complete_visit(run.id, actor, %{})
     end
   end
+
+  test "abandon_run/1 persists the abandonment and stops the Run's process", %{
+    factory: factory,
+    project: project
+  } do
+    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    pid = Runs.whereis(run.id)
+    ref = Process.monitor(pid)
+
+    assert {:ok, %Run{status: "abandoned"}} = Runs.abandon_run(run.id)
+
+    assert Runs.get_run!(run.id).status == "abandoned"
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+    assert Runs.whereis(run.id) == nil
+  end
+
+  test "an abandoned Run cannot be abandoned again or advanced", %{
+    factory: factory,
+    project: project
+  } do
+    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    {:ok, _} = Runs.abandon_run(run.id)
+
+    assert Runs.abandon_run(run.id) == {:error, :not_active}
+    catch_exit(Runs.current_node(run.id))
+
+    assert Runs.complete_visit(run.id, Taiichi.AccountsFixtures.user_fixture(), %{}) ==
+             {:error, :not_active}
+
+    assert [%Visit{completed_at: nil}] = Runs.get_run!(run.id).visits
+  end
 end

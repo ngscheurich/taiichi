@@ -14,6 +14,14 @@ defmodule TaiichiWeb.RunLive.Show do
           · {@run.factory_version.factory.name} · <span id="run-status">{@run.status}</span>
         </:subtitle>
         <:actions>
+          <.button
+            :if={@run.status == "active"}
+            id="abandon-run"
+            phx-click="abandon"
+            data-confirm="Abandon this Run? It cannot be resumed."
+          >
+            <.icon name="hero-x-circle" /> Abandon
+          </.button>
           <.button navigate={~p"/projects/#{@project}/tasks/#{String.split(@run.task_path, "/")}"}>
             <.icon name="hero-arrow-left" /> Task
           </.button>
@@ -116,6 +124,19 @@ defmodule TaiichiWeb.RunLive.Show do
       end
 
     {:noreply, assign_run(socket, Runs.get_run!(run.id))}
+  end
+
+  def handle_event("abandon", _params, socket) do
+    {kind, message} =
+      case Runs.abandon_run(socket.assigns.run.id) do
+        {:ok, _} -> {:info, "Run abandoned"}
+        {:error, :not_active} -> {:error, "This Run is not active"}
+      end
+
+    {:noreply,
+     socket
+     |> put_flash(kind, message)
+     |> assign_run(Runs.get_run!(socket.assigns.run.id))}
   end
 
   defp assign_run(socket, run) do

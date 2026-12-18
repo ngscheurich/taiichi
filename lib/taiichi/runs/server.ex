@@ -61,6 +61,13 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
+  def handle_event({:call, from}, :abandon, _node, data) do
+    {:ok, run} =
+      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: "abandoned") |> Repo.update()
+
+    {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+  end
+
   # Outcomes (several successors) arrive with rejection.
   defp next_node(next, _params) when is_binary(next), do: {:ok, next}
   defp next_node(next, _params) when is_map(next), do: {:error, :outcome_required}

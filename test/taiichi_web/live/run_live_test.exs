@@ -119,4 +119,22 @@ defmodule TaiichiWeb.RunLiveTest do
     assert has_element?(view, "#visits-#{done.id} .visit-node", "done")
     assert has_element?(view, "#visits > :first-child#visits-#{plan.id}")
   end
+
+  test "abandoning a Run from the Run view shows it abandoned on the Task page", %{
+    conn: conn,
+    project: project,
+    simple: simple
+  } do
+    {:ok, run} = Runs.start_run(project, "fix.md", simple)
+
+    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+    view |> element("#abandon-run") |> render_click()
+
+    assert has_element?(view, "#run-status", "abandoned")
+    refute has_element?(view, "#abandon-run")
+    refute Runs.whereis(run.id)
+
+    {:ok, task_view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+    assert has_element?(task_view, "#runs-#{run.id}", "abandoned")
+  end
 end
