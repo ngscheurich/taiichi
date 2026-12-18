@@ -26,7 +26,9 @@ defmodule TaiichiWeb.ProjectLive.Index do
           class="flex items-center justify-between gap-4 py-3 px-2 rounded-lg transition-colors hover:bg-base-200"
         >
           <div class="min-w-0">
-            <p class="font-medium">{project.name}</p>
+            <.link navigate={~p"/projects/#{project}"} class="font-medium hover:underline">
+              {project.name}
+            </.link>
             <p class="truncate font-mono text-xs opacity-60">{project.task_dir}</p>
           </div>
           <span class="badge badge-ghost shrink-0">
