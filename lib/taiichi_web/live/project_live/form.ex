@@ -20,7 +20,8 @@ defmodule TaiichiWeb.ProjectLive.Form do
           type="text"
           label="Task directory"
           placeholder="/path/to/tasks"
-          class="w-full input font-mono"
+          class="w-full rounded-lg border border-base-300 bg-base-100 px-3 py-2 font-mono transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+          error_class="border-error"
         />
         <.input
           field={@form[:default_factory_id]}
@@ -30,12 +31,13 @@ defmodule TaiichiWeb.ProjectLive.Form do
           options={@factory_options}
         />
         <p :if={@factory_options == []} id="no-factories" class="text-sm opacity-70 mb-4">
-          No Factories yet. <.link navigate={~p"/factories/new"} class="link">Create one</.link>
+          No Factories yet.
+          <.link navigate={~p"/factories/new"} class="underline underline-offset-2 hover:text-primary">Create one</.link>
           first.
         </p>
         <footer class="flex gap-2">
-          <.button variant="primary" phx-disable-with="Saving...">Save</.button>
-          <.button navigate={~p"/projects"}>Cancel</.button>
+          <.button id="save-project" variant="primary" phx-disable-with="Saving...">Save</.button>
+          <.button id="cancel-project" navigate={~p"/projects"}>Cancel</.button>
         </footer>
       </.form>
     </Layouts.app>

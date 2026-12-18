@@ -11,7 +11,7 @@ defmodule TaiichiWeb.ProjectLive.Show do
         {@project.name}
         <:subtitle><span class="font-mono text-xs">{@project.task_dir}</span></:subtitle>
         <:actions>
-          <.button navigate={~p"/projects"}>
+          <.button id="back-to-projects" navigate={~p"/projects"}>
             <.icon name="hero-arrow-left" /> Projects
           </.button>
         </:actions>
@@ -23,7 +23,7 @@ defmodule TaiichiWeb.ProjectLive.Show do
         </li>
         <li :for={{id, task} <- @streams.tasks} id={id}>
           <.link
-            navigate={~p"/projects/#{@project}/tasks/#{String.split(task.path, "/")}"}
+            navigate={task_path(@project, task.path)}
             class="flex items-center justify-between gap-4 py-3 px-2 rounded-lg transition-colors hover:bg-base-200"
           >
             <span class="font-medium">{task.title}</span>
