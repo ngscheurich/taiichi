@@ -1,5 +1,8 @@
 # Taiichi
 
+> [!IMPORTANT]
+> This document is a historical record of what Taiichi was conceived to be. It is not normative and is not maintained going forward. What the system is lives in [GLOSSARY.md](../GLOSSARY.md) and the ADRs in [docs/adrs/](./adrs/); where this document disagrees with them, they win.
+
 ## Overview
 
 We are building a product that will allow users to assemble and run software factories, where a _software factory_ is a system designed to codify and streamline the steps and processes involved in developing and maintaining software, e.g. _triage_, _planning_, _implementation_, _review_.

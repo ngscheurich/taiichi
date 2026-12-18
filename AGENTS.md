@@ -1,5 +1,10 @@
 This is a web application written using the Phoenix web framework.
 
+## Project documents
+
+- `GLOSSARY.md` and the ADRs in `docs/adrs/` define what the system is. Skills that name `docs/adr/` mean `docs/adrs/` here.
+- `docs/CONCEPT.md` is a historical record of what Taiichi was conceived to be. Do not edit it. Where it disagrees with `GLOSSARY.md` or an ADR, those win.
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
