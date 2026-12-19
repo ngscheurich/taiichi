@@ -21,8 +21,7 @@ defmodule TaiichiWeb.FactoryLive.Form do
           label="Definition (YAML)"
           rows="24"
           spellcheck="false"
-          class="w-full rounded-lg border border-base-300 bg-base-100 px-3 py-2 font-mono text-sm leading-relaxed transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-          error_class="border-error"
+          class="w-full textarea font-mono text-sm leading-relaxed"
         />
         <footer class="flex gap-2">
           <.button id="save-factory" variant="primary" phx-disable-with="Saving...">Save</.button>

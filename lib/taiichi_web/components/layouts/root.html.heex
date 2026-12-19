@@ -38,7 +38,7 @@
     </script>
   </head>
   <body>
-    <ul class="relative z-10 flex w-full items-center justify-end gap-4 px-4 py-3 text-sm sm:px-6 lg:px-8 [&_a]:rounded-md [&_a]:px-2 [&_a]:py-1 [&_a]:transition-colors [&_a:hover]:bg-base-200">
+    <ul class="menu menu-horizontal w-full relative z-10 flex items-center gap-4 px-4 sm:px-6 lg:px-8 justify-end">
       <%= if @current_scope do %>
         <li>
           <.link navigate={~p"/projects"}>Projects</.link>

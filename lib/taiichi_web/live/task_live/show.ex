@@ -31,7 +31,7 @@ defmodule TaiichiWeb.TaskLive.Show do
           <div
             id="task-missing"
             role="alert"
-            class="flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm"
+            class="alert alert-warning"
           >
             <.icon name="hero-exclamation-triangle" />
             <span>This Task's file is missing from the Task directory.</span>
@@ -75,7 +75,7 @@ defmodule TaiichiWeb.TaskLive.Show do
               <span class="flex items-center gap-3 text-sm">
                 <span class="font-mono opacity-80">{Runs.latest_node(run)}</span>
                 <span class={[
-                  "rounded-full px-2 py-0.5 text-xs",
+                  "badge badge-sm",
                   status_class(run.status)
                 ]}>
                   {run.status}
@@ -118,7 +118,7 @@ defmodule TaiichiWeb.TaskLive.Show do
     end
   end
 
-  defp status_class(:active), do: "bg-primary/15 text-primary"
-  defp status_class(:completed), do: "bg-success/15 text-success"
-  defp status_class(:abandoned), do: "bg-base-200 opacity-70"
+  defp status_class(:active), do: "badge-primary"
+  defp status_class(:completed), do: "badge-success"
+  defp status_class(:abandoned), do: "badge-ghost"
 end

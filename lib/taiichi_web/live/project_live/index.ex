@@ -31,7 +31,7 @@ defmodule TaiichiWeb.ProjectLive.Index do
             </.link>
             <p class="truncate font-mono text-xs opacity-60">{project.task_dir}</p>
           </div>
-          <span class="inline-flex shrink-0 items-center gap-1 rounded-full border border-base-300 px-2.5 py-0.5 text-xs">
+          <span class="badge badge-ghost shrink-0">
             <.icon name="hero-cog-6-tooth" class="size-3.5" /> {project.default_factory.name}
           </span>
         </li>

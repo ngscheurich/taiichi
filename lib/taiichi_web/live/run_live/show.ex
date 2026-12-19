@@ -33,13 +33,13 @@ defmodule TaiichiWeb.RunLive.Show do
         :if={@task == {:error, :not_found}}
         id="task-missing"
         role="alert"
-        class="mb-6 flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm"
+        class="alert alert-warning mb-6"
       >
         <.icon name="hero-exclamation-triangle" />
         <span>This Task's file is missing from the Task directory. The Run continues.</span>
       </div>
 
-      <section class="rounded-xl border border-base-300 p-6">
+      <section class="rounded-box border border-base-300 p-6">
         <p class="text-xs uppercase tracking-wide opacity-60">Current Node</p>
         <h2 id="run-node" class="mt-1 font-mono text-xl font-semibold">{@current.node}</h2>
         <p :if={@current.description} id="run-node-description" class="mt-2 text-sm">
@@ -59,14 +59,14 @@ defmodule TaiichiWeb.RunLive.Show do
             <div class="flex flex-wrap gap-4">
               <label
                 :for={outcome <- @current.outcomes}
-                class="flex cursor-pointer items-center gap-2 rounded-lg border border-base-300 px-3 py-1.5 transition-colors hover:bg-base-200 has-checked:border-primary has-checked:bg-primary/10"
+                class="flex cursor-pointer items-center gap-2"
               >
                 <input
                   type="radio"
                   name={@form[:outcome].name}
                   value={outcome}
                   checked={@form[:outcome].value == outcome}
-                  class="size-4 accent-primary"
+                  class="radio radio-sm radio-primary"
                 />
                 <span class="font-mono text-sm">{outcome}</span>
               </label>
@@ -81,8 +81,7 @@ defmodule TaiichiWeb.RunLive.Show do
                 else: "Artifact (Markdown, optional)"
             }
             rows="8"
-            class="w-full rounded-lg border border-base-300 bg-base-100 px-3 py-2 font-mono text-sm transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-            error_class="border-error"
+            class="w-full textarea font-mono text-sm"
           />
           <.button id="complete-visit" variant="primary" phx-disable-with="Completing...">
             Complete Visit
@@ -96,7 +95,7 @@ defmodule TaiichiWeb.RunLive.Show do
           <li
             :for={{id, visit} <- @streams.visits}
             id={id}
-            class="rounded-xl border border-base-300 p-4"
+            class="rounded-box border border-base-300 p-4"
           >
             <div class="flex items-baseline justify-between gap-4">
               <span>
@@ -104,10 +103,10 @@ defmodule TaiichiWeb.RunLive.Show do
                 <span
                   :if={visit.outcome}
                   class={[
-                    "visit-outcome ml-2 rounded-full px-2 py-0.5 font-mono text-xs",
+                    "visit-outcome badge badge-sm ml-2 font-mono",
                     if(Definition.rejection?(visit.outcome),
-                      do: "bg-error/15 text-error",
-                      else: "bg-success/15 text-success"
+                      do: "badge-error",
+                      else: "badge-success"
                     )
                   ]}
                 >
