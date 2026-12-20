@@ -55,7 +55,7 @@ defmodule TaiichiWeb.TaskLive.Show do
               options={Enum.map(@factories, &{&1.name, &1.id})}
             />
           </div>
-          <div class="mb-2">
+          <div class="mb-3">
             <.button id="start-run" variant="primary" phx-disable-with="Starting...">
               <.icon name="hero-play" /> Start Run
             </.button>
@@ -71,7 +71,13 @@ defmodule TaiichiWeb.TaskLive.Show do
               navigate={~p"/runs/#{run}"}
               class="flex items-center justify-between gap-4 py-3 px-2 rounded-lg transition-colors hover:bg-base-200"
             >
-              <span class="font-medium">{run.factory_version.factory.name}</span>
+              <span class="min-w-0">
+                <span class="font-medium">Run {run.id}</span>
+                <span class="opacity-70">· {run.factory_version.factory.name}</span>
+                <span class="run-started block text-xs opacity-60">
+                  Started {Calendar.strftime(run.inserted_at, "%Y-%m-%d %H:%M UTC")}
+                </span>
+              </span>
               <span class="flex items-center gap-3 text-sm">
                 <span class="font-mono opacity-80">{Runs.latest_node(run)}</span>
                 <span class={[

@@ -122,10 +122,11 @@ defmodule TaiichiWeb.RunLive.Show do
                 <% end %>
               </span>
             </div>
-            <pre
+            <.markdown
               :if={visit.artifact}
-              class="visit-artifact mt-3 whitespace-pre-wrap rounded bg-base-200 p-3 font-mono text-sm"
-            >{visit.artifact.body}</pre>
+              class="visit-artifact mt-3 rounded bg-base-200 p-3"
+              body={visit.artifact.body}
+            />
           </li>
         </ol>
       </section>
@@ -165,7 +166,7 @@ defmodule TaiichiWeb.RunLive.Show do
 
     case result do
       {:ok, _node} ->
-        {:noreply, assign_run(socket, Runs.get_run!(run.id))}
+        {:noreply, socket |> clear_flash() |> assign_run(Runs.get_run!(run.id))}
 
       {:error, :not_active} ->
         {:noreply,
@@ -199,6 +200,32 @@ defmodule TaiichiWeb.RunLive.Show do
      socket
      |> put_flash(kind, message)
      |> assign_run(Runs.get_run!(socket.assigns.run.id))}
+  end
+
+  attr :body, :string, required: true
+  attr :class, :any, default: nil
+
+  # Artifacts are Markdown. Raw HTML in them is not rendered (MDEx's default).
+  defp markdown(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :html,
+        MDEx.to_html!(assigns.body, extension: [strikethrough: true, table: true, autolink: true])
+      )
+
+    ~H"""
+    <div class={[
+      "text-sm leading-relaxed space-y-2",
+      "[&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold",
+      "[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5",
+      "[&_code]:font-mono [&_code]:text-[0.85em] [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-base-300 [&_pre]:p-2",
+      "[&_a]:link [&_blockquote]:border-l-2 [&_blockquote]:border-base-300 [&_blockquote]:pl-3 [&_blockquote]:opacity-80",
+      @class
+    ]}>
+      {Phoenix.HTML.raw(@html)}
+    </div>
+    """
   end
 
   defp error_message(:outcome_required), do: "Pick an Outcome."

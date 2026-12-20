@@ -35,34 +35,26 @@ defmodule TaiichiWeb.Layouts do
 
   def app(assigns) do
     ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8">
+    <header class="navbar border-b border-base-300 px-4 sm:px-6 lg:px-8">
       <div class="flex-1">
-        <a href="/" class="flex-1 flex w-fit items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="36" />
-          <span class="text-sm font-semibold">v{Application.spec(:phoenix, :vsn)}</span>
-        </a>
+        <.link navigate={~p"/"} class="text-lg font-semibold tracking-tight">Taiichi</.link>
       </div>
-      <div class="flex-none">
-        <ul class="flex px-1 space-x-4 items-center">
-          <li>
-            <a href="https://phoenixframework.org/" class="btn btn-ghost">Website</a>
-          </li>
-          <li>
-            <a href="https://github.com/phoenixframework/phoenix" class="btn btn-ghost">GitHub</a>
-          </li>
-          <li>
-            <.theme_toggle />
-          </li>
-          <li>
-            <a href="https://phoenix.hexdocs.pm/overview.html" class="btn btn-primary">
-              Get Started <span aria-hidden="true">&rarr;</span>
-            </a>
-          </li>
-        </ul>
-      </div>
+      <ul id="app-nav" class="menu menu-horizontal flex-none items-center gap-1 px-1">
+        <%= if @current_scope do %>
+          <li><.link navigate={~p"/projects"}>Projects</.link></li>
+          <li><.link navigate={~p"/factories"}>Factories</.link></li>
+          <li class="menu-disabled hidden sm:flex"><span>{@current_scope.user.email}</span></li>
+          <li><.link href={~p"/users/settings"}>Settings</.link></li>
+          <li><.link href={~p"/users/log-out"} method="delete">Log out</.link></li>
+        <% else %>
+          <li><.link href={~p"/users/register"}>Register</.link></li>
+          <li><.link href={~p"/users/log-in"}>Log in</.link></li>
+        <% end %>
+      </ul>
+      <div class="ml-2 flex-none"><.theme_toggle /></div>
     </header>
 
-    <main class="px-4 py-20 sm:px-6 lg:px-8">
+    <main class="px-4 py-12 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-2xl space-y-4">
         {render_slot(@inner_block)}
       </div>
