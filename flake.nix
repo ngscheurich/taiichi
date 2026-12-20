@@ -35,10 +35,6 @@
             ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.inotify-tools ];
 
             shellHook = ''
-              # Keep Mix and Hex state inside the project, not the user's home.
-              export MIX_HOME="$PWD/.nix-mix"
-              export HEX_HOME="$PWD/.nix-hex"
-              export PATH="$MIX_HOME/bin:$MIX_HOME/escripts:$HEX_HOME/bin:$PATH"
               export ERL_AFLAGS="-kernel shell_history enabled"
               export LANG="''${LANG:-C.UTF-8}"
             '';
