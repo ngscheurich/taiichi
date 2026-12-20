@@ -8,6 +8,10 @@ Taiichi assembles and runs software factories: configurable workflows that move 
 A state machine of **Stations** that defines how a **Task** moves from start to finish.
 _Avoid_: Workflow, pipeline
 
+**Routing**:
+The part of a **Factory**'s definition that lays out its **Stations**: where a **Task** starts and which **Station** may follow each one. Later parts of a definition sit alongside it.
+_Avoid_: Graph, flow
+
 **Factory Version**:
 An unchangeable snapshot of a **Factory**'s definition, created each time the **Factory** is saved.
 _Avoid_: Routing Revision, revision, snapshot
