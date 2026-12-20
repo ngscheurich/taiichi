@@ -10,6 +10,10 @@ defmodule Taiichi.Factories.Definition do
 
   The top level holds sections. `routing` (`start` and `stations`) is
   currently the only one.
+
+  A Station's Rework Dispositions are derived, not declared: a Disposition is
+  Rework when it leads back along a back edge, to a Station that every path
+  from `start` to this one passes through (its target dominates it).
   """
 
   defstruct [:start, stations: %{}]
@@ -35,7 +39,11 @@ defmodule Taiichi.Factories.Definition do
   @spec final?(t(), String.t()) :: boolean()
   def final?(%__MODULE__{stations: stations}, station), do: stations[station].next == nil
 
-  @doc "Whether `disposition` is one of `station`'s Rework Dispositions, which require an Artifact."
+  @doc """
+  Whether `disposition` is one of `station`'s Rework Dispositions, which require
+  an Artifact: it leads back to a Station that every path from `start` to
+  `station` passes through.
+  """
   @spec rework?(t(), String.t(), String.t() | nil) :: boolean()
   def rework?(%__MODULE__{stations: stations}, station, disposition),
     do: disposition in stations[station].rework
@@ -61,8 +69,9 @@ defmodule Taiichi.Factories.Definition do
         end
 
     if errors == [] do
+      start = doc["routing"]["start"]
       {:ok, stations} = parse_stations(doc["routing"]["stations"])
-      {:ok, %__MODULE__{start: doc["routing"]["start"], stations: stations}}
+      {:ok, %__MODULE__{start: start, stations: with_rework(start, stations)}}
     else
       {:error, errors}
     end
@@ -125,34 +134,12 @@ defmodule Taiichi.Factories.Definition do
         {:error,
          "stations.#{name}.next: must be a station name or a map of disposition to station name"}
 
-      error = rework_error(station["rework"], station["next"]) ->
-        {:error, "stations.#{name}.rework: #{error}"}
-
       true ->
-        {:ok, %{description: description, next: station["next"], rework: station["rework"] || []}}
+        {:ok, %{description: description, next: station["next"], rework: []}}
     end
   end
 
   defp parse_station(name, _), do: {:error, "stations.#{name}: must be a mapping"}
-
-  # `rework` lists which of the Station's Dispositions are Rework.
-  defp rework_error(nil, _next), do: nil
-
-  defp rework_error(_rework, next) when not is_map(next),
-    do: "needs a map of dispositions in next"
-
-  defp rework_error(rework, next) when is_list(rework) do
-    if Enum.all?(rework, &is_binary/1) do
-      case Enum.find(rework, &(not Map.has_key?(next, &1))) do
-        nil -> nil
-        unknown -> ~s(unknown disposition "#{unknown}")
-      end
-    else
-      "must be a list of disposition names"
-    end
-  end
-
-  defp rework_error(_rework, _next), do: "must be a list of disposition names"
 
   defp valid_next?(next) when is_nil(next) or is_binary(next), do: true
 
@@ -205,6 +192,63 @@ defmodule Taiichi.Factories.Definition do
       successors = for {_path, target} <- targets(name, stations[name].next), do: target
       reachable(stations, successors ++ rest, MapSet.put(seen, name))
     end
+  end
+
+  # Marks each Station's Rework Dispositions: those whose target dominates
+  # the Station. Runs only on a valid graph, where every Station is reachable.
+  defp with_rework(start, stations) do
+    dominators = dominators(start, stations)
+
+    Map.new(stations, fn
+      {name, %{next: next} = station} when is_map(next) ->
+        rework =
+          for {disposition, target} <- Enum.sort(next),
+              target in dominators[name],
+              do: disposition
+
+        {name, %{station | rework: rework}}
+
+      other ->
+        other
+    end)
+  end
+
+  # Each Station's dominators, by the iterative fixpoint: start is dominated
+  # only by itself; any other Station by itself plus whatever dominates all of
+  # its predecessors.
+  defp dominators(start, stations) do
+    names = MapSet.new(Map.keys(stations))
+
+    predecessors =
+      for {name, %{next: next}} <- stations,
+          {_path, target} <- targets(name, next),
+          reduce: %{} do
+        acc -> Map.update(acc, target, [name], &[name | &1])
+      end
+
+    initial = Map.new(names, &{&1, if(&1 == start, do: MapSet.new([start]), else: names)})
+    dominators_fixpoint(initial, start, predecessors)
+  end
+
+  defp dominators_fixpoint(dominators, start, predecessors) do
+    updated =
+      Map.new(dominators, fn
+        {^start, dom} ->
+          {start, dom}
+
+        {name, _dom} ->
+          common =
+            predecessors
+            |> Map.get(name, [])
+            |> Enum.map(&dominators[&1])
+            |> Enum.reduce(&MapSet.intersection/2)
+
+          {name, MapSet.put(common, name)}
+      end)
+
+    if updated == dominators,
+      do: dominators,
+      else: dominators_fixpoint(updated, start, predecessors)
   end
 
   defp targets(_name, nil), do: []

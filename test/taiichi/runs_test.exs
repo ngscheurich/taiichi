@@ -186,7 +186,6 @@ defmodule Taiichi.RunsTest do
           next:
             approved: done
             rejected: review
-          rework: [rejected]
         done: {}
     """
 
@@ -241,30 +240,26 @@ defmodule Taiichi.RunsTest do
     end
   end
 
-  test "only the Dispositions listed as rework require an Artifact", %{
-    project: project
-  } do
+  test "only Dispositions that lead back require an Artifact", %{project: project} do
     definition = """
     routing:
       start: review
       stations:
         review:
           next:
-            rejected: review
+            rejected: done
             sent_back: review
-            approved: done
-          rework: [sent_back]
         done: {}
     """
 
-    {:ok, factory} = Factories.create_factory(%{name: "Explicit", definition: definition})
+    {:ok, factory} = Factories.create_factory(%{name: "Derived", definition: definition})
     {:ok, run} = Runs.start_run(project, "fix.md", factory)
     scope = Taiichi.AccountsFixtures.user_scope_fixture()
 
     assert complete_open_operation(scope, run.id, %{"disposition" => "sent_back"}) ==
              {:error, :artifact_required}
 
-    assert {:ok, "review"} =
+    assert {:ok, "done"} =
              complete_open_operation(scope, run.id, %{"disposition" => "rejected"})
   end
 

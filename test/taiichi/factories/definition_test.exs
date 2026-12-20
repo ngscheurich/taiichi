@@ -21,7 +21,6 @@ defmodule Taiichi.Factories.DefinitionTest do
         next:
           approved: done
           rejected: implement
-        rework: [rejected]
 
       done:
         description: The change is finished
@@ -100,7 +99,6 @@ defmodule Taiichi.Factories.DefinitionTest do
           next:
             approved: dne
             rejected: plan
-          rework: [rejected]
     """
 
     assert {:error, errors} = Definition.parse(yaml)
@@ -219,7 +217,6 @@ defmodule Taiichi.Factories.DefinitionTest do
           next:
             approved: done
             rejected: implement
-          rework: [rejected]
         done:
     """
 
@@ -227,7 +224,35 @@ defmodule Taiichi.Factories.DefinitionTest do
   end
 
   describe "rework" do
-    test "rework?/3 is true only for a Station's listed Rework Dispositions" do
+    test "a Disposition back to a Station on every path here is Rework" do
+      yaml = """
+      routing:
+        start: plan
+        stations:
+          plan:
+            next: implement
+          implement:
+            next: local_review
+          local_review:
+            next:
+              approved: peer_review
+              rejected: implement
+          peer_review:
+            next:
+              approved: done
+              rejected: implement
+          done:
+      """
+
+      assert {:ok, definition} = Definition.parse(yaml)
+      assert Definition.rework?(definition, "local_review", "rejected")
+      assert Definition.rework?(definition, "peer_review", "rejected")
+      refute Definition.rework?(definition, "local_review", "approved")
+      refute Definition.rework?(definition, "peer_review", "approved")
+      refute Definition.rework?(definition, "done", nil)
+    end
+
+    test "a Disposition back to the same Station is Rework, whatever its name" do
       yaml = """
       routing:
         start: review
@@ -235,71 +260,75 @@ defmodule Taiichi.Factories.DefinitionTest do
           review:
             next:
               approved: done
-              rejected: review
               sent_back: review
-            rework: [sent_back]
           done:
       """
 
       assert {:ok, definition} = Definition.parse(yaml)
       assert Definition.rework?(definition, "review", "sent_back")
-      refute Definition.rework?(definition, "review", "rejected")
       refute Definition.rework?(definition, "review", "approved")
-      refute Definition.rework?(definition, "done", nil)
     end
 
-    test "rejects a rework entry that is not one of the Station's Dispositions" do
+    test "a Disposition across to another branch is not Rework" do
       yaml = """
       routing:
-        start: review
+        start: triage
         stations:
-          review:
+          triage:
             next:
-              approved: done
-              rejected: review
-            rework: [rejected, nope]
-          done:
-      """
-
-      assert {:error, [~s(routing.stations.review.rework: unknown disposition "nope")]} =
-               Definition.parse(yaml)
-    end
-
-    test "rejects rework that is not a list of Disposition names" do
-      yaml = """
-      routing:
-        start: review
-        stations:
-          review:
+              bug: fix
+              feature: build
+          fix:
             next:
-              approved: done
-              rejected: review
-            rework: rejected
-          done:
-      """
-
-      assert {:error, ["routing.stations.review.rework: must be a list of disposition names"]} =
-               Definition.parse(yaml)
-    end
-
-    test "rejects rework on a Station without a Disposition map" do
-      yaml = """
-      routing:
-        start: a
-        stations:
-          a:
+              fixed: done
+              escalate: build
+          build:
             next: done
-            rework: [rejected]
           done:
-            rework: []
       """
 
-      assert {:error, errors} = Definition.parse(yaml)
+      assert {:ok, definition} = Definition.parse(yaml)
+      refute Definition.rework?(definition, "fix", "escalate")
+    end
 
-      assert errors == [
-               "routing.stations.a.rework: needs a map of dispositions in next",
-               "routing.stations.done.rework: needs a map of dispositions in next"
-             ]
+    test "a Disposition back to a Station that some path skips is not Rework" do
+      yaml = """
+      routing:
+        start: plan
+        stations:
+          plan:
+            next:
+              quick: implement
+              careful: design
+          design:
+            next: implement
+          implement:
+            next:
+              rejected: design
+              approved: done
+          done:
+      """
+
+      assert {:ok, definition} = Definition.parse(yaml)
+      refute Definition.rework?(definition, "implement", "rejected")
+    end
+
+    test "ignores a rework key, so older Factory Versions still parse" do
+      yaml = """
+      routing:
+        start: review
+        stations:
+          review:
+            next:
+              approved: done
+              rejected: review
+            rework: [approved]
+          done:
+      """
+
+      assert {:ok, definition} = Definition.parse(yaml)
+      assert Definition.rework?(definition, "review", "rejected")
+      refute Definition.rework?(definition, "review", "approved")
     end
   end
 end

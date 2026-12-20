@@ -25,7 +25,7 @@ The labelled decision that selects which **Station** follows when a **Station** 
 _Avoid_: Outcome, decision, verdict
 
 **Rework**:
-A **Disposition** that sends the **Task** back to an earlier **Station**. Choosing it requires an **Artifact** saying why.
+A **Disposition** that sends the **Task** back to an earlier **Station**: one that every route to the current **Station** passes through. Choosing it requires an **Artifact** saying why.
 _Avoid_: Rejection, retry, loop
 
 **Final Station**:
