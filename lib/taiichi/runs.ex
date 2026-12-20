@@ -13,11 +13,11 @@ defmodule Taiichi.Runs do
   alias Taiichi.Accounts.Scope
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
-  alias Taiichi.Runs.{Run, Server, Visit}
+  alias Taiichi.Runs.{Run, Server, Operation}
 
   @doc """
   Starts a Run of the Task at `task_path` on the Factory's latest Factory
-  Version. The Run and its first Visit (on the `start` Node) are persisted
+  Version. The Run and its first Operation (on the `start` Node) are persisted
   before its process starts and before this returns. Returns `{:error, reason}`
   when the process cannot start; the Run stays active and a later rebuild
   retries it.
@@ -32,7 +32,9 @@ defmodule Taiichi.Runs do
       factory_version_id: version.id,
       task_path: task_path
     })
-    |> Multi.insert(:visit, fn %{run: run} -> %Visit{run_id: run.id, node: definition.start} end)
+    |> Multi.insert(:operation, fn %{run: run} ->
+      %Operation{run_id: run.id, node: definition.start}
+    end)
     |> Repo.transaction()
     |> case do
       {:ok, %{run: run}} ->
@@ -45,7 +47,7 @@ defmodule Taiichi.Runs do
 
   @doc """
   Starts a process for each active Run that lacks one. Each process loads its
-  Run from the database, so it resumes on its open Visit. A Run whose process
+  Run from the database, so it resumes on its open Operation. A Run whose process
   cannot start is logged and skipped. Runs whenever the Runs supervisor starts.
   """
   def rebuild_runs do
@@ -66,16 +68,16 @@ defmodule Taiichi.Runs do
     end
   end
 
-  @doc "Gets a Run with its Visits (oldest first, with Actor and Artifact) and Factory Version."
+  @doc "Gets a Run with its Operations (oldest first, with Actor and Artifact) and Factory Version."
   def get_run!(id) do
     Run
     |> Repo.get!(id)
-    |> Repo.preload(visits: [:actor, :artifact], factory_version: :factory)
+    |> Repo.preload(operations: [:actor, :artifact], factory_version: :factory)
   end
 
   @doc """
   Lists the Runs of the Project's Task at `task_path`, newest first, each with
-  its Factory Version and only its latest Visit preloaded.
+  its Factory Version and only its latest Operation preloaded.
   """
   def list_runs(%Project{id: project_id}, task_path) do
     runs =
@@ -83,11 +85,11 @@ defmodule Taiichi.Runs do
         where: r.project_id == ^project_id and r.task_path == ^task_path,
         select: r.id
 
-    latest_visits =
-      from v in Visit,
+    latest_operations =
+      from v in Operation,
         where:
           v.id in subquery(
-            from v in Visit,
+            from v in Operation,
               where: v.run_id in subquery(runs),
               group_by: v.run_id,
               select: max(v.id)
@@ -97,7 +99,7 @@ defmodule Taiichi.Runs do
       from r in Run,
         where: r.project_id == ^project_id and r.task_path == ^task_path,
         order_by: [desc: r.id],
-        preload: [visits: ^latest_visits, factory_version: :factory]
+        preload: [operations: ^latest_operations, factory_version: :factory]
     )
   end
 
@@ -122,9 +124,9 @@ defmodule Taiichi.Runs do
   def current_node(run_id), do: call(run_id, :current_node)
 
   @doc """
-  Completes the Run's open Visit, `visit_id`, as the scope's user through the
+  Completes the Run's open Operation, `operation_id`, as the scope's user through the
   Run's process, which persists the transition before replying. Returns
-  `{:error, :stale_visit}` when `visit_id` is no longer the open Visit.
+  `{:error, :stale_operation}` when `operation_id` is no longer the open Operation.
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"outcome"`, which a Node with several successors requires
   (`:outcome_required`, `:unknown_outcome`); the rejection Outcome also
@@ -132,8 +134,8 @@ defmodule Taiichi.Runs do
   reaching a Terminal Node completes the Run and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """
-  def complete_visit(%Scope{user: user}, run_id, visit_id, params) do
-    call(run_id, {:complete_visit, user.id, visit_id, params})
+  def complete_operation(%Scope{user: user}, run_id, operation_id, params) do
+    call(run_id, {:complete_operation, user.id, operation_id, params})
   end
 
   # Calls the Run's process. A process that is missing, or that stops while
@@ -146,22 +148,22 @@ defmodule Taiichi.Runs do
   end
 
   @doc """
-  The current step of a Run loaded by `get_run!/1`: its open (latest) Visit's
+  The current step of a Run loaded by `get_run!/1`: its open (latest) Operation's
   id and Node, with that Node's description and its Outcomes (sorted; `[]`
   unless it has several successors).
   """
-  def current_step(%Run{visits: visits, factory_version: version}) do
-    visit = List.last(visits)
+  def current_step(%Run{operations: operations, factory_version: version}) do
+    operation = List.last(operations)
     {:ok, definition} = Definition.parse(version.definition)
 
     %{
-      visit_id: visit.id,
-      node: visit.node,
-      description: definition.nodes[visit.node].description,
-      outcomes: Definition.outcomes(definition, visit.node)
+      operation_id: operation.id,
+      node: operation.node,
+      description: definition.nodes[operation.node].description,
+      outcomes: Definition.outcomes(definition, operation.node)
     }
   end
 
-  @doc "The Node of the Run's latest Visit, for a Run loaded by `get_run!/1` or `list_runs/2`."
-  def latest_node(%Run{visits: visits}), do: List.last(visits).node
+  @doc "The Node of the Run's latest Operation, for a Run loaded by `get_run!/1` or `list_runs/2`."
+  def latest_node(%Run{operations: operations}), do: List.last(operations).node
 end

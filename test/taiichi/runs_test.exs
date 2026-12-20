@@ -2,7 +2,7 @@ defmodule Taiichi.RunsTest do
   use Taiichi.DataCase
 
   alias Taiichi.{Factories, Projects, Runs}
-  alias Taiichi.Runs.{Run, Visit}
+  alias Taiichi.Runs.{Run, Operation}
 
   @definition """
   start: plan
@@ -30,7 +30,7 @@ defmodule Taiichi.RunsTest do
     %{factory: factory, project: project}
   end
 
-  test "start_run/3 persists a Run on the latest Factory Version with a Visit on start", %{
+  test "start_run/3 persists a Run on the latest Factory Version with a Operation on start", %{
     factory: factory,
     project: project
   } do
@@ -44,7 +44,7 @@ defmodule Taiichi.RunsTest do
     assert run.project_id == project.id
     assert run.factory_version_id == latest.id
     assert run.status == :active
-    assert [%Visit{node: "plan", completed_at: nil}] = run.visits
+    assert [%Operation{node: "plan", completed_at: nil}] = run.operations
   end
 
   test "an active Run has a supervised process found by Run id", %{
@@ -78,79 +78,81 @@ defmodule Taiichi.RunsTest do
     assert Runs.whereis(a.id) != Runs.whereis(b.id)
   end
 
-  test "current_step/1 returns the open Visit and its Node's name and description", %{
+  test "current_step/1 returns the open Operation and its Node's name and description", %{
     factory: factory,
     project: project
   } do
     {:ok, run} = Runs.start_run(project, "fix.md", factory)
     run = Runs.get_run!(run.id)
-    [visit] = run.visits
+    [operation] = run.operations
 
     assert Runs.current_step(run) == %{
-             visit_id: visit.id,
+             operation_id: operation.id,
              node: "plan",
              description: "Put together an approach",
              outcomes: []
            }
   end
 
-  describe "complete_visit/4" do
+  describe "complete_operation/4" do
     setup %{factory: factory, project: project} do
       {:ok, run} = Runs.start_run(project, "fix.md", factory)
       %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
     end
 
-    test "records the Actor and Artifact and opens a Visit on the next Node", %{
+    test "records the Actor and Artifact and opens a Operation on the next Node", %{
       run: run,
       scope: scope
     } do
       assert {:ok, "implement"} =
-               complete_open_visit(scope, run.id, %{"artifact" => "# Plan\n\nDo it."})
+               complete_open_operation(scope, run.id, %{"artifact" => "# Plan\n\nDo it."})
 
       assert Runs.current_node(run.id) == {:ok, "implement"}
 
-      assert [plan, implement] = Runs.get_run!(run.id).visits
+      assert [plan, implement] = Runs.get_run!(run.id).operations
       assert plan.actor_id == scope.user.id
       assert plan.completed_at
       assert plan.artifact.body == "# Plan\n\nDo it."
-      assert %Visit{node: "implement", completed_at: nil} = implement
+      assert %Operation{node: "implement", completed_at: nil} = implement
     end
 
-    test "rejects a Visit that is no longer open and leaves the Run alone", %{
+    test "rejects a Operation that is no longer open and leaves the Run alone", %{
       run: run,
       scope: scope
     } do
-      [plan] = Runs.get_run!(run.id).visits
-      {:ok, "implement"} = Runs.complete_visit(scope, run.id, plan.id, %{"artifact" => "first"})
+      [plan] = Runs.get_run!(run.id).operations
 
-      assert Runs.complete_visit(scope, run.id, plan.id, %{"artifact" => "stale"}) ==
-               {:error, :stale_visit}
+      {:ok, "implement"} =
+        Runs.complete_operation(scope, run.id, plan.id, %{"artifact" => "first"})
+
+      assert Runs.complete_operation(scope, run.id, plan.id, %{"artifact" => "stale"}) ==
+               {:error, :stale_operation}
 
       assert Runs.current_node(run.id) == {:ok, "implement"}
 
-      assert [%Visit{artifact: %{body: "first"}}, %Visit{completed_at: nil}] =
-               Runs.get_run!(run.id).visits
+      assert [%Operation{artifact: %{body: "first"}}, %Operation{completed_at: nil}] =
+               Runs.get_run!(run.id).operations
     end
 
     @tag :capture_log
-    test "a persistence failure returns an error and keeps the Run on its open Visit", %{
+    test "a persistence failure returns an error and keeps the Run on its open Operation", %{
       run: run
     } do
       gone = Taiichi.AccountsFixtures.user_scope_fixture()
       Repo.delete!(gone.user)
       pid = Runs.whereis(run.id)
 
-      assert {:error, _reason} = complete_open_visit(gone, run.id, %{"artifact" => "lost"})
+      assert {:error, _reason} = complete_open_operation(gone, run.id, %{"artifact" => "lost"})
 
       assert Runs.whereis(run.id) == pid
       assert Runs.current_node(run.id) == {:ok, "plan"}
-      assert [%Visit{completed_at: nil, artifact: nil}] = Runs.get_run!(run.id).visits
+      assert [%Operation{completed_at: nil, artifact: nil}] = Runs.get_run!(run.id).operations
     end
 
     test "a blank Artifact is not stored", %{run: run, scope: scope} do
-      {:ok, _} = complete_open_visit(scope, run.id, %{"artifact" => "  "})
+      {:ok, _} = complete_open_operation(scope, run.id, %{"artifact" => "  "})
 
-      assert [%Visit{artifact: nil}, _] = Runs.get_run!(run.id).visits
+      assert [%Operation{artifact: nil}, _] = Runs.get_run!(run.id).operations
     end
 
     test "reaching a Terminal Node completes the Run and stops its process", %{
@@ -160,20 +162,20 @@ defmodule Taiichi.RunsTest do
       pid = Runs.whereis(run.id)
       ref = Process.monitor(pid)
 
-      {:ok, "implement"} = complete_open_visit(scope, run.id, %{})
-      assert {:ok, "done"} = complete_open_visit(scope, run.id, %{})
+      {:ok, "implement"} = complete_open_operation(scope, run.id, %{})
+      assert {:ok, "done"} = complete_open_operation(scope, run.id, %{})
 
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
 
       run = Runs.get_run!(run.id)
       assert run.status == :completed
-      assert Enum.map(run.visits, & &1.node) == ["plan", "implement", "done"]
-      assert Enum.all?(run.visits, & &1.completed_at)
-      assert {:error, :not_active} = complete_open_visit(scope, run.id, %{})
+      assert Enum.map(run.operations, & &1.node) == ["plan", "implement", "done"]
+      assert Enum.all?(run.operations, & &1.completed_at)
+      assert {:error, :not_active} = complete_open_operation(scope, run.id, %{})
     end
   end
 
-  describe "complete_visit/4 on a Node with several successors" do
+  describe "complete_operation/4 on a Node with several successors" do
     @review """
     start: review
     nodes:
@@ -191,36 +193,43 @@ defmodule Taiichi.RunsTest do
     end
 
     test "requires an Outcome", %{run: run, scope: scope} do
-      assert complete_open_visit(scope, run.id, %{}) == {:error, :outcome_required}
-      assert complete_open_visit(scope, run.id, %{"outcome" => ""}) == {:error, :outcome_required}
+      assert complete_open_operation(scope, run.id, %{}) == {:error, :outcome_required}
 
-      assert complete_open_visit(scope, run.id, %{"outcome" => "maybe"}) ==
+      assert complete_open_operation(scope, run.id, %{"outcome" => ""}) ==
+               {:error, :outcome_required}
+
+      assert complete_open_operation(scope, run.id, %{"outcome" => "maybe"}) ==
                {:error, :unknown_outcome}
 
-      assert [%Visit{completed_at: nil}] = Runs.get_run!(run.id).visits
+      assert [%Operation{completed_at: nil}] = Runs.get_run!(run.id).operations
     end
 
     test "requires an Artifact to reject", %{run: run, scope: scope} do
-      assert complete_open_visit(scope, run.id, %{"outcome" => "rejected", "artifact" => " "}) ==
+      assert complete_open_operation(scope, run.id, %{"outcome" => "rejected", "artifact" => " "}) ==
                {:error, :artifact_required}
 
-      assert [%Visit{completed_at: nil}] = Runs.get_run!(run.id).visits
+      assert [%Operation{completed_at: nil}] = Runs.get_run!(run.id).operations
     end
 
-    test "a rejection records the Outcome and opens a new Visit on the target Node", %{
+    test "a rejection records the Outcome and opens a new Operation on the target Node", %{
       run: run,
       scope: scope
     } do
       assert {:ok, "review"} =
-               complete_open_visit(scope, run.id, %{"outcome" => "rejected", "artifact" => "No."})
+               complete_open_operation(scope, run.id, %{
+                 "outcome" => "rejected",
+                 "artifact" => "No."
+               })
 
-      assert [first, second] = Runs.get_run!(run.id).visits
-      assert %Visit{node: "review", outcome: "rejected"} = first
+      assert [first, second] = Runs.get_run!(run.id).operations
+      assert %Operation{node: "review", outcome: "rejected"} = first
       assert first.artifact.body == "No."
-      assert %Visit{node: "review", outcome: nil, completed_at: nil} = second
+      assert %Operation{node: "review", outcome: nil, completed_at: nil} = second
 
-      assert {:ok, "done"} = complete_open_visit(scope, run.id, %{"outcome" => "approved"})
-      assert [_, %Visit{outcome: "approved", artifact: nil}, _] = Runs.get_run!(run.id).visits
+      assert {:ok, "done"} = complete_open_operation(scope, run.id, %{"outcome" => "approved"})
+
+      assert [_, %Operation{outcome: "approved", artifact: nil}, _] =
+               Runs.get_run!(run.id).operations
     end
   end
 
@@ -249,9 +258,9 @@ defmodule Taiichi.RunsTest do
     assert Runs.abandon_run(run.id) == {:error, :not_active}
     assert Runs.current_node(run.id) == {:error, :not_active}
 
-    assert complete_open_visit(Taiichi.AccountsFixtures.user_scope_fixture(), run.id, %{}) ==
+    assert complete_open_operation(Taiichi.AccountsFixtures.user_scope_fixture(), run.id, %{}) ==
              {:error, :not_active}
 
-    assert [%Visit{completed_at: nil}] = Runs.get_run!(run.id).visits
+    assert [%Operation{completed_at: nil}] = Runs.get_run!(run.id).operations
   end
 end

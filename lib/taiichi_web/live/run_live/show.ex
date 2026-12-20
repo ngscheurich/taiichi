@@ -49,11 +49,11 @@ defmodule TaiichiWeb.RunLive.Show do
         <.form
           :if={@run.status == :active}
           for={@form}
-          id="complete-visit-form"
+          id="complete-operation-form"
           phx-submit="complete"
           class="mt-6"
         >
-          <input type="hidden" name={@form[:visit_id].name} value={@current.visit_id} />
+          <input type="hidden" name={@form[:operation_id].name} value={@current.operation_id} />
           <fieldset :if={@current.outcomes != []} id="outcomes" class="mb-4">
             <legend class="mb-2 text-sm font-medium">Outcome</legend>
             <div class="flex flex-wrap gap-4">
@@ -83,49 +83,49 @@ defmodule TaiichiWeb.RunLive.Show do
             rows="8"
             class="w-full textarea font-mono text-sm"
           />
-          <.button id="complete-visit" variant="primary" phx-disable-with="Completing...">
-            Complete Visit
+          <.button id="complete-operation" variant="primary" phx-disable-with="Completing...">
+            Complete Operation
           </.button>
         </.form>
       </section>
 
       <section class="mt-8">
-        <h2 class="text-xs uppercase tracking-wide opacity-60">Visits</h2>
-        <ol id="visits" phx-update="stream" class="mt-3 space-y-3">
+        <h2 class="text-xs uppercase tracking-wide opacity-60">Operations</h2>
+        <ol id="operations" phx-update="stream" class="mt-3 space-y-3">
           <li
-            :for={{id, visit} <- @streams.visits}
+            :for={{id, operation} <- @streams.operations}
             id={id}
             class="rounded-box border border-base-300 p-4"
           >
             <div class="flex items-baseline justify-between gap-4">
               <span>
-                <span class="visit-node font-mono font-semibold">{visit.node}</span>
+                <span class="operation-node font-mono font-semibold">{operation.node}</span>
                 <span
-                  :if={visit.outcome}
+                  :if={operation.outcome}
                   class={[
-                    "visit-outcome badge badge-sm ml-2 font-mono",
-                    if(Definition.rejection?(visit.outcome),
+                    "operation-outcome badge badge-sm ml-2 font-mono",
+                    if(Definition.rejection?(operation.outcome),
                       do: "badge-error",
                       else: "badge-success"
                     )
                   ]}
                 >
-                  {visit.outcome}
+                  {operation.outcome}
                 </span>
               </span>
               <span class="text-xs opacity-60">
-                <%= if visit.completed_at do %>
-                  <span class="visit-actor">{visit.actor && visit.actor.email}</span>
-                  · {Calendar.strftime(visit.completed_at, "%Y-%m-%d %H:%M UTC")}
+                <%= if operation.completed_at do %>
+                  <span class="operation-actor">{operation.actor && operation.actor.email}</span>
+                  · {Calendar.strftime(operation.completed_at, "%Y-%m-%d %H:%M UTC")}
                 <% else %>
                   open
                 <% end %>
               </span>
             </div>
             <.markdown
-              :if={visit.artifact}
-              class="visit-artifact mt-3 rounded bg-base-200 p-3"
-              body={visit.artifact.body}
+              :if={operation.artifact}
+              class="operation-artifact mt-3 rounded bg-base-200 p-3"
+              body={operation.artifact.body}
             />
           </li>
         </ol>
@@ -149,11 +149,11 @@ defmodule TaiichiWeb.RunLive.Show do
   end
 
   @impl true
-  def handle_event("complete", %{"visit" => params}, socket) do
+  def handle_event("complete", %{"operation" => params}, socket) do
     %{run: run, current: current, current_scope: scope} = socket.assigns
 
-    visit_id =
-      case Integer.parse(params["visit_id"] || "") do
+    operation_id =
+      case Integer.parse(params["operation_id"] || "") do
         {id, ""} -> id
         _ -> nil
       end
@@ -161,8 +161,8 @@ defmodule TaiichiWeb.RunLive.Show do
     # Nodes with several successors are reviewed through the Review provider.
     result =
       if current.outcomes == [],
-        do: Runs.complete_visit(scope, run.id, visit_id, params),
-        else: Reviews.submit_review(scope, run.id, visit_id, params)
+        do: Runs.complete_operation(scope, run.id, operation_id, params),
+        else: Reviews.submit_review(scope, run.id, operation_id, params)
 
     case result do
       {:ok, _node} ->
@@ -174,17 +174,17 @@ defmodule TaiichiWeb.RunLive.Show do
          |> put_flash(:error, "This Run is no longer active.")
          |> assign_run(Runs.get_run!(run.id))}
 
-      {:error, :stale_visit} ->
+      {:error, :stale_operation} ->
         {:noreply,
          socket
-         |> put_flash(:error, "This Visit was completed elsewhere. Showing the latest.")
+         |> put_flash(:error, "This Operation was completed elsewhere. Showing the latest.")
          |> assign_run(Runs.get_run!(run.id))}
 
       {:error, reason} ->
         {:noreply,
          socket
          |> put_flash(:error, error_message(reason))
-         |> assign(:form, to_form(params, as: :visit))}
+         |> assign(:form, to_form(params, as: :operation))}
     end
   end
 
@@ -231,12 +231,12 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message(:outcome_required), do: "Pick an Outcome."
   defp error_message(:unknown_outcome), do: "Pick one of this Node's Outcomes."
   defp error_message(:artifact_required), do: "A rejection needs an Artifact."
-  defp error_message(_reason), do: "Could not complete the Visit. Try again."
+  defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
   defp assign_run(socket, run) do
     socket
     |> assign(run: run, current: Runs.current_step(run))
-    |> assign(:form, to_form(%{"artifact" => "", "outcome" => nil}, as: :visit))
-    |> stream(:visits, run.visits, reset: true)
+    |> assign(:form, to_form(%{"artifact" => "", "outcome" => nil}, as: :operation))
+    |> stream(:operations, run.operations, reset: true)
   end
 end

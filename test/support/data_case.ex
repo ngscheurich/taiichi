@@ -52,10 +52,10 @@ defmodule Taiichi.DataCase do
     :ok
   end
 
-  @doc "Completes the Run's open Visit, whichever it is."
-  def complete_open_visit(scope, run_id, params) do
-    visit_id = Taiichi.Runs.current_step(Taiichi.Runs.get_run!(run_id)).visit_id
-    Taiichi.Runs.complete_visit(scope, run_id, visit_id, params)
+  @doc "Completes the Run's open Operation, whichever it is."
+  def complete_open_operation(scope, run_id, params) do
+    operation_id = Taiichi.Runs.current_step(Taiichi.Runs.get_run!(run_id)).operation_id
+    Taiichi.Runs.complete_operation(scope, run_id, operation_id, params)
   end
 
   @doc """

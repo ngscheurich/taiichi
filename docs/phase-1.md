@@ -33,7 +33,7 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 ## Users
 
 - Single user via `phx.gen.auth`.
-- Every **Visit** records its **Actor**, so agents can act in Phase 2 without changing history.
+- Every **Operation** records its **Actor**, so agents can act in Phase 2 without changing history.
 
 ## Factories
 
@@ -47,8 +47,8 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 
 - A **Task** may have several concurrent **Runs**. Each **Run** has one **Task** and one **Factory Version**.
 - A **Run** ends completed (reached a **Terminal Node**) or abandoned (by a human). A failed status arrives with agents.
-- Completing a **Visit** on a **Node** with several successors requires an **Outcome**.
-- **Artifacts** are Markdown text in Phase 1, stored only in the database. Later **Visits** in the same **Run** can see earlier **Artifacts**. A rejection requires one.
+- Completing an **Operation** on a **Node** with several successors requires an **Outcome**.
+- **Artifacts** are Markdown text in Phase 1, stored only in the database. Later **Operations** in the same **Run** can see earlier **Artifacts**. A rejection requires one.
 
 ## Engine
 
@@ -69,4 +69,4 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 2. Factories: list, and a textarea editor with inline parse errors.
 3. Project → Tasks: list.
 4. Task → Runs: list, and Start Run with a **Factory** picker.
-5. Run: **Visit** timeline with **Artifacts** and **Outcomes**, the current **Node**'s completion form, and Abandon.
+5. Run: **Operation** timeline with **Artifacts** and **Outcomes**, the current **Node**'s completion form, and Abandon.

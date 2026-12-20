@@ -12,7 +12,7 @@ defmodule Taiichi.Runs.Run do
 
     belongs_to :project, Taiichi.Projects.Project
     belongs_to :factory_version, Taiichi.Factories.FactoryVersion
-    has_many :visits, Taiichi.Runs.Visit, preload_order: [asc: :id]
+    has_many :operations, Taiichi.Runs.Operation, preload_order: [asc: :id]
 
     timestamps(type: :utc_datetime)
   end

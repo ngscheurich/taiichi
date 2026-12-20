@@ -39,8 +39,8 @@ defmodule Taiichi.Runs.RebuildTest do
     {:ok, abandoned} = Runs.start_run(p, "b.md", f)
     {:ok, completed} = Runs.start_run(p, "c.md", f)
     {:ok, _} = Runs.abandon_run(abandoned.id)
-    {:ok, _} = complete_open_visit(scope, completed.id, %{})
-    {:ok, "done"} = complete_open_visit(scope, completed.id, %{})
+    {:ok, _} = complete_open_operation(scope, completed.id, %{})
+    {:ok, "done"} = complete_open_operation(scope, completed.id, %{})
 
     restart()
 
@@ -49,24 +49,24 @@ defmodule Taiichi.Runs.RebuildTest do
     assert Runs.whereis(completed.id) == nil
   end
 
-  test "a rebuilt Run continues on the same Node and Visit", %{
+  test "a rebuilt Run continues on the same Node and Operation", %{
     factory: f,
     project: p,
     scope: scope
   } do
     {:ok, run} = Runs.start_run(p, "a.md", f)
-    {:ok, "implement"} = complete_open_visit(scope, run.id, %{})
-    open_visit = run.id |> Runs.get_run!() |> Map.fetch!(:visits) |> List.last()
+    {:ok, "implement"} = complete_open_operation(scope, run.id, %{})
+    open_operation = run.id |> Runs.get_run!() |> Map.fetch!(:operations) |> List.last()
 
     restart()
 
     assert Runs.current_node(run.id) == {:ok, "implement"}
-    assert {:ok, "done"} = complete_open_visit(scope, run.id, %{"artifact" => "shipped"})
+    assert {:ok, "done"} = complete_open_operation(scope, run.id, %{"artifact" => "shipped"})
 
-    visits = Runs.get_run!(run.id).visits
-    assert Enum.map(visits, & &1.node) == ["plan", "implement", "done"]
-    assert Enum.at(visits, 1).id == open_visit.id
-    assert Enum.at(visits, 1).artifact.body == "shipped"
+    operations = Runs.get_run!(run.id).operations
+    assert Enum.map(operations, & &1.node) == ["plan", "implement", "done"]
+    assert Enum.at(operations, 1).id == open_operation.id
+    assert Enum.at(operations, 1).artifact.body == "shipped"
     assert Runs.get_run!(run.id).status == :completed
   end
 
@@ -85,7 +85,7 @@ defmodule Taiichi.Runs.RebuildTest do
   } do
     {:ok, good} = Runs.start_run(p, "a.md", f)
     version = Taiichi.Factories.latest_version(f)
-    # An active Run with no Visit has nothing to resume on.
+    # An active Run with no Operation has nothing to resume on.
     broken =
       Repo.insert!(%Taiichi.Runs.Run{
         project_id: p.id,

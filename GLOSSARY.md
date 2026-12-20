@@ -30,16 +30,16 @@ _Avoid_: End state, final state
 One pass of exactly one **Task** through one **Factory Version**. A **Task** may have several **Runs**, including concurrent ones through different **Factories**. A **Run** ends completed or abandoned.
 _Avoid_: Execution, job, instance
 
-**Visit**:
-One entry into a **Node** during a **Run**. A **Node** revisited after a rejection gets a new **Visit**.
-_Avoid_: Attempt, iteration, step
+**Operation**:
+The work an **Actor** performs on a **Task** at one **Node** during a **Run**, from entering the **Node** to completing it. A **Node** returned to after a rejection gets a new **Operation**. The term comes from the Toyota Production System, where a process is the flow of the product and an operation is the work done on it.
+_Avoid_: Visit, attempt, iteration, step
 
 **Artifact**:
-Something a **Visit** produces, such as a plan or review feedback, visible to later **Visits** in the same **Run**.
+Something an **Operation** produces, such as a plan or review feedback, visible to later **Operations** in the same **Run**.
 _Avoid_: Note, output, attachment
 
 **Actor**:
-The person or agent who completes a **Visit**.
+The person or agent who completes an **Operation**.
 _Avoid_: User, assignee
 
 ## Work

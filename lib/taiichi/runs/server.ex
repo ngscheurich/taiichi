@@ -4,7 +4,7 @@ defmodule Taiichi.Runs.Server do
   id and supervised by `Taiichi.Runs.Supervisor`.
 
   A `:gen_statem` whose state is the current Node's name, so each transition
-  to a new Visit is a state change. It loads everything from the database in
+  to a new Operation is a state change. It loads everything from the database in
   `init/1`, so a restart (or a rebuild) needs only the Run id. Every
   transition must be persisted before it is acknowledged.
   """
@@ -17,7 +17,7 @@ defmodule Taiichi.Runs.Server do
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
   alias Taiichi.Repo
-  alias Taiichi.Runs.{Artifact, Run, Visit}
+  alias Taiichi.Runs.{Artifact, Run, Operation}
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -35,10 +35,10 @@ defmodule Taiichi.Runs.Server do
     run = Repo.get!(Run, run_id) |> Repo.preload(:factory_version)
     {:ok, definition} = Definition.parse(run.factory_version.definition)
 
-    visit =
-      Repo.one!(from v in Visit, where: v.run_id == ^run_id, order_by: [desc: v.id], limit: 1)
+    operation =
+      Repo.one!(from v in Operation, where: v.run_id == ^run_id, order_by: [desc: v.id], limit: 1)
 
-    {:ok, visit.node, %{run_id: run_id, definition: definition, visit_id: visit.id}}
+    {:ok, operation.node, %{run_id: run_id, definition: definition, operation_id: operation.id}}
   end
 
   @impl true
@@ -46,20 +46,30 @@ defmodule Taiichi.Runs.Server do
     {:keep_state_and_data, [{:reply, from, {:ok, node}}]}
   end
 
-  def handle_event({:call, from}, {:complete_visit, _actor_id, visit_id, _params}, _node, data)
-      when visit_id != data.visit_id do
-    {:keep_state_and_data, [{:reply, from, {:error, :stale_visit}}]}
+  def handle_event(
+        {:call, from},
+        {:complete_operation, _actor_id, operation_id, _params},
+        _node,
+        data
+      )
+      when operation_id != data.operation_id do
+    {:keep_state_and_data, [{:reply, from, {:error, :stale_operation}}]}
   end
 
-  def handle_event({:call, from}, {:complete_visit, actor_id, _visit_id, params}, node, data) do
+  def handle_event(
+        {:call, from},
+        {:complete_operation, actor_id, _operation_id, params},
+        node,
+        data
+      ) do
     with {:ok, next, outcome} <- next_node(data.definition, node, params),
          terminal? = Definition.terminal?(data.definition, next),
-         {:ok, %{next_visit: visit}} <-
+         {:ok, %{next_operation: operation}} <-
            persist_completion(data, actor_id, params, {outcome, next}, terminal?) do
       if terminal? do
         {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
       else
-        {:next_state, next, %{data | visit_id: visit.id}, [{:reply, from, {:ok, next}}]}
+        {:next_state, next, %{data | operation_id: operation.id}, [{:reply, from, {:ok, next}}]}
       end
     else
       {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
@@ -123,16 +133,18 @@ defmodule Taiichi.Runs.Server do
       {:error, :persistence_failed}
   end
 
-  # Completes the open Visit, stores its Artifact and opens a Visit on `next`.
-  # A Terminal Node's Visit is completed on arrival and completes the Run.
+  # Completes the open Operation, stores its Artifact and opens a Operation on `next`.
+  # A Terminal Node's Operation is completed on arrival and completes the Run.
   defp persist_completion(data, actor_id, params, {outcome, next}, terminal?) do
     now = DateTime.utc_now(:second)
     completed = [completed_at: now, actor_id: actor_id, outcome: outcome]
 
     Multi.new()
-    |> Multi.update_all(:visit, from(v in Visit, where: v.id == ^data.visit_id), set: completed)
-    |> insert_artifact(data.visit_id, params["artifact"])
-    |> Multi.insert(:next_visit, %Visit{
+    |> Multi.update_all(:operation, from(v in Operation, where: v.id == ^data.operation_id),
+      set: completed
+    )
+    |> insert_artifact(data.operation_id, params["artifact"])
+    |> Multi.insert(:next_operation, %Operation{
       run_id: data.run_id,
       node: next,
       completed_at: if(terminal?, do: now),
@@ -150,13 +162,13 @@ defmodule Taiichi.Runs.Server do
     |> then(&persist(fn -> Repo.transaction(&1) end))
   end
 
-  defp insert_artifact(multi, visit_id, body) when is_binary(body) do
+  defp insert_artifact(multi, operation_id, body) when is_binary(body) do
     if String.trim(body) == "" do
       multi
     else
-      Multi.insert(multi, :artifact, %Artifact{visit_id: visit_id, body: body})
+      Multi.insert(multi, :artifact, %Artifact{operation_id: operation_id, body: body})
     end
   end
 
-  defp insert_artifact(multi, _visit_id, _body), do: multi
+  defp insert_artifact(multi, _operation_id, _body), do: multi
 end

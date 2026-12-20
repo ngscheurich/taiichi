@@ -14,7 +14,7 @@ defmodule Taiichi.Repo.Migrations.CreateRuns do
     create index(:runs, [:project_id, :task_path])
     create index(:runs, [:status])
 
-    create table(:visits) do
+    create table(:operations) do
       add :run_id, references(:runs, on_delete: :delete_all), null: false
       add :node, :string, null: false
       add :outcome, :string
@@ -24,6 +24,6 @@ defmodule Taiichi.Repo.Migrations.CreateRuns do
       timestamps(type: :utc_datetime, updated_at: false)
     end
 
-    create index(:visits, [:run_id])
+    create index(:operations, [:run_id])
   end
 end
