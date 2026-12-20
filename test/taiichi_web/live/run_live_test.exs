@@ -115,7 +115,7 @@ defmodule TaiichiWeb.RunLiveTest do
     refute has_element?(view, "#complete-visit-form")
     assert has_element?(view, "#visits-#{plan.id} .visit-node", "plan")
     assert has_element?(view, "#visits-#{plan.id} .visit-actor", user.email)
-    assert has_element?(view, "#visits-#{plan.id} .visit-artifact", "Use a **hammer**.")
+    assert has_element?(view, "#visits-#{plan.id} .visit-artifact strong", "hammer")
     assert has_element?(view, "#visits-#{done.id} .visit-node", "done")
     assert has_element?(view, "#visits > :first-child#visits-#{plan.id}")
   end
