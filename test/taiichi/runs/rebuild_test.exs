@@ -84,12 +84,12 @@ defmodule Taiichi.Runs.RebuildTest do
     project: p
   } do
     {:ok, good} = Runs.start_run(p, "a.md", f)
-    revision = Taiichi.Factories.latest_revision(f)
+    version = Taiichi.Factories.latest_version(f)
     # An active Run with no Operation has nothing to resume on.
     broken =
       Repo.insert!(%Taiichi.Runs.Run{
         project_id: p.id,
-        routing_revision_id: revision.id,
+        factory_version_id: version.id,
         task_path: "b.md"
       })
 

@@ -73,7 +73,7 @@ defmodule TaiichiWeb.TaskLive.Show do
             >
               <span class="min-w-0">
                 <span class="font-medium">Run {run.id}</span>
-                <span class="opacity-70">· {run.routing_revision.factory.name}</span>
+                <span class="opacity-70">· {run.factory_version.factory.name}</span>
                 <span class="run-started block text-xs opacity-60">
                   Started {Calendar.strftime(run.inserted_at, "%Y-%m-%d %H:%M UTC")}
                 </span>

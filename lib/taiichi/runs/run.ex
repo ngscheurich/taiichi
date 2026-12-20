@@ -1,6 +1,6 @@
 defmodule Taiichi.Runs.Run do
   @moduledoc """
-  One pass of a Task through one Routing Revision. `status` is `:active`,
+  One pass of a Task through one Factory Version. `status` is `:active`,
   `:completed` or `:scrapped`. The Task is stored only as its path; its
   title and description are read on demand.
   """
@@ -11,7 +11,7 @@ defmodule Taiichi.Runs.Run do
     field :status, Ecto.Enum, values: [:active, :completed, :scrapped], default: :active
 
     belongs_to :project, Taiichi.Projects.Project
-    belongs_to :routing_revision, Taiichi.Factories.RoutingRevision
+    belongs_to :factory_version, Taiichi.Factories.FactoryVersion
     has_many :operations, Taiichi.Runs.Operation, preload_order: [asc: :id]
 
     timestamps(type: :utc_datetime)

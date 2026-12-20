@@ -1,6 +1,6 @@
 defmodule Taiichi.Runs do
   @moduledoc """
-  Runs of Tasks through Routing Revisions. Each active Run has a process
+  Runs of Tasks through Factory Versions. Each active Run has a process
   (`Taiichi.Runs.Server`) found by Run id; the database is the source of truth.
   """
 
@@ -16,20 +16,20 @@ defmodule Taiichi.Runs do
   alias Taiichi.Runs.{Run, Server, Operation}
 
   @doc """
-  Starts a Run of the Task at `task_path` on the Factory's latest Routing
-  Revision. The Run and its first Operation (on the `start` Station) are persisted
+  Starts a Run of the Task at `task_path` on the Factory's latest Factory
+  Version. The Run and its first Operation (on the `start` Station) are persisted
   before its process starts and before this returns. Returns `{:error, reason}`
   when the process cannot start; the Run stays active and a later rebuild
   retries it.
   """
   def start_run(%Project{} = project, task_path, %Factory{} = factory) do
-    revision = Factories.latest_revision(factory)
-    {:ok, definition} = Definition.parse(revision.definition)
+    version = Factories.latest_version(factory)
+    {:ok, definition} = Definition.parse(version.definition)
 
     Multi.new()
     |> Multi.insert(:run, %Run{
       project_id: project.id,
-      routing_revision_id: revision.id,
+      factory_version_id: version.id,
       task_path: task_path
     })
     |> Multi.insert(:operation, fn %{run: run} ->
@@ -68,16 +68,16 @@ defmodule Taiichi.Runs do
     end
   end
 
-  @doc "Gets a Run with its Operations (oldest first, with Operator and Artifact) and Routing Revision."
+  @doc "Gets a Run with its Operations (oldest first, with Operator and Artifact) and Factory Version."
   def get_run!(id) do
     Run
     |> Repo.get!(id)
-    |> Repo.preload(operations: [:operator, :artifact], routing_revision: :factory)
+    |> Repo.preload(operations: [:operator, :artifact], factory_version: :factory)
   end
 
   @doc """
   Lists the Runs of the Project's Task at `task_path`, newest first, each with
-  its Routing Revision and only its latest Operation preloaded.
+  its Factory Version and only its latest Operation preloaded.
   """
   def list_runs(%Project{id: project_id}, task_path) do
     runs =
@@ -99,7 +99,7 @@ defmodule Taiichi.Runs do
       from r in Run,
         where: r.project_id == ^project_id and r.task_path == ^task_path,
         order_by: [desc: r.id],
-        preload: [operations: ^latest_operations, routing_revision: :factory]
+        preload: [operations: ^latest_operations, factory_version: :factory]
     )
   end
 
@@ -166,9 +166,9 @@ defmodule Taiichi.Runs do
     }
   end
 
-  @doc "The parsed definition of a Run's Routing Revision, which must be preloaded."
-  def definition(%Run{routing_revision: revision}) do
-    {:ok, definition} = Definition.parse(revision.definition)
+  @doc "The parsed definition of a Run's Factory Version, which must be preloaded."
+  def definition(%Run{factory_version: version}) do
+    {:ok, definition} = Definition.parse(version.definition)
     definition
   end
 

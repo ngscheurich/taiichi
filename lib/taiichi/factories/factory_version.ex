@@ -1,11 +1,11 @@
-defmodule Taiichi.Factories.RoutingRevision do
+defmodule Taiichi.Factories.FactoryVersion do
   @moduledoc """
   An unchangeable snapshot of a Factory's YAML definition. Rows are only
   ever inserted.
   """
   use Ecto.Schema
 
-  schema "routing_revisions" do
+  schema "factory_versions" do
     field :definition, :string
 
     belongs_to :factory, Taiichi.Factories.Factory

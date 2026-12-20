@@ -39,7 +39,7 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 ## Factories
 
 - **Factories** form a global library. A **Project** has a default **Factory**; a **Run** may use any **Factory**.
-- Definitions are YAML, edited in a textarea. Each save creates a **Routing Revision**.
+- Definitions are YAML, edited in a textarea. Each save creates a **Factory Version**.
 - One parser turns YAML into a validated definition or a list of path-addressed errors (`stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
 - Validation rejects a missing `start`, unknown `next` targets, unreachable **Stations**, and **Factories** with no reachable **Final Station**.
 - `next` may be a single **Station** name or a map of **Disposition** to **Station**; a one-entry map is allowed.
@@ -47,7 +47,7 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 
 ## Runs
 
-- A **Task** may have several concurrent **Runs**. Each **Run** has one **Task** and one **Routing Revision**.
+- A **Task** may have several concurrent **Runs**. Each **Run** has one **Task** and one **Factory Version**.
 - A **Run** ends completed (reached a **Final Station**) or scrapped (by a human). A failed status arrives with agents.
 - Completing an **Operation** on a **Station** with several successors requires a **Disposition**.
 - **Artifacts** are Markdown text in Phase 1, stored only in the database. Later **Operations** in the same **Run** can see earlier **Artifacts**. Choosing a **Rework** **Disposition** requires one.

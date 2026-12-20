@@ -32,8 +32,8 @@ defmodule Taiichi.Runs.Server do
 
   @impl true
   def init(run_id) do
-    run = Repo.get!(Run, run_id) |> Repo.preload(:routing_revision)
-    {:ok, definition} = Definition.parse(run.routing_revision.definition)
+    run = Repo.get!(Run, run_id) |> Repo.preload(:factory_version)
+    {:ok, definition} = Definition.parse(run.factory_version.definition)
 
     operation =
       Repo.one!(from v in Operation, where: v.run_id == ^run_id, order_by: [desc: v.id], limit: 1)

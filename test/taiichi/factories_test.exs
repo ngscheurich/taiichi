@@ -12,12 +12,12 @@ defmodule Taiichi.FactoriesTest do
   """
 
   describe "create_factory/1" do
-    test "creates a Factory with its first Routing Revision" do
+    test "creates a Factory with its first Factory Version" do
       assert {:ok, factory} = Factories.create_factory(%{name: "Simple", definition: @definition})
 
       assert factory.name == "Simple"
-      assert [revision] = Factories.list_routing_revisions(factory)
-      assert revision.definition == @definition
+      assert [version] = Factories.list_factory_versions(factory)
+      assert version.definition == @definition
     end
 
     test "refuses an invalid definition with path-addressed errors" do
@@ -35,25 +35,25 @@ defmodule Taiichi.FactoriesTest do
   end
 
   describe "update_factory/2" do
-    test "each save creates a new Routing Revision and leaves earlier ones unchanged" do
+    test "each save creates a new Factory Version and leaves earlier ones unchanged" do
       {:ok, factory} = Factories.create_factory(%{name: "Simple", definition: @definition})
-      [first] = Factories.list_routing_revisions(factory)
+      [first] = Factories.list_factory_versions(factory)
 
       changed = String.replace(@definition, "b:", "b:\n    description: Last")
       assert {:ok, factory} = Factories.update_factory(factory, %{definition: changed})
 
-      assert [^first, second] = Factories.list_routing_revisions(factory)
+      assert [^first, second] = Factories.list_factory_versions(factory)
       assert second.definition == changed
-      assert Factories.latest_revision(factory).definition == changed
+      assert Factories.latest_version(factory).definition == changed
     end
 
-    test "refuses an invalid definition and creates no Routing Revision" do
+    test "refuses an invalid definition and creates no Factory Version" do
       {:ok, factory} = Factories.create_factory(%{name: "Simple", definition: @definition})
 
       assert {:error, _changeset} =
                Factories.update_factory(factory, %{definition: "start: [a"})
 
-      assert [_only] = Factories.list_routing_revisions(factory)
+      assert [_only] = Factories.list_factory_versions(factory)
     end
   end
 

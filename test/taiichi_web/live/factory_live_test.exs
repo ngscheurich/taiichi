@@ -69,7 +69,7 @@ defmodule TaiichiWeb.FactoryLiveTest do
     assert Factories.list_factories() == []
   end
 
-  test "editing saves a new Routing Revision", %{conn: conn} do
+  test "editing saves a new Factory Version", %{conn: conn} do
     {:ok, factory} = Factories.create_factory(%{name: "Goal", definition: @goal_factory})
     changed = String.replace(@goal_factory, "Write the code", "Write code")
 
@@ -83,7 +83,7 @@ defmodule TaiichiWeb.FactoryLiveTest do
       |> render_submit()
       |> follow_redirect(conn, ~p"/factories")
 
-    assert [_first, second] = Factories.list_routing_revisions(factory)
+    assert [_first, second] = Factories.list_factory_versions(factory)
     assert second.definition == changed
   end
 end

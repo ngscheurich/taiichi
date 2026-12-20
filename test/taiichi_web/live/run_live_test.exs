@@ -60,7 +60,7 @@ defmodule TaiichiWeb.RunLiveTest do
     refute has_element?(view, "#task-missing")
 
     [run] = Runs.list_runs(project, "fix.md")
-    assert run.routing_revision.factory_id == other.id
+    assert run.factory_version.factory_id == other.id
     assert Runs.whereis(run.id)
   end
 

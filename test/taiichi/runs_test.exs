@@ -30,19 +30,19 @@ defmodule Taiichi.RunsTest do
     %{factory: factory, project: project}
   end
 
-  test "start_run/3 persists a Run on the latest Routing Revision with an Operation on start", %{
+  test "start_run/3 persists a Run on the latest Factory Version with an Operation on start", %{
     factory: factory,
     project: project
   } do
     {:ok, _} = Factories.update_factory(factory, %{definition: @definition <> "\n"})
-    latest = factory |> Factories.list_routing_revisions() |> List.last()
+    latest = factory |> Factories.list_factory_versions() |> List.last()
 
     assert {:ok, %Run{} = run} = Runs.start_run(project, "fix.md", factory)
 
     run = Runs.get_run!(run.id)
     assert run.task_path == "fix.md"
     assert run.project_id == project.id
-    assert run.routing_revision_id == latest.id
+    assert run.factory_version_id == latest.id
     assert run.status == :active
     assert [%Operation{station: "plan", completed_at: nil}] = run.operations
   end

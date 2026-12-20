@@ -12,7 +12,7 @@ defmodule TaiichiWeb.RunLive.Show do
         {@title}
         <:subtitle>
           <span class="font-mono text-xs">{@run.task_path}</span>
-          · {@run.routing_revision.factory.name} · <span id="run-status">{@run.status}</span>
+          · {@run.factory_version.factory.name} · <span id="run-status">{@run.status}</span>
         </:subtitle>
         <:actions>
           <.button
