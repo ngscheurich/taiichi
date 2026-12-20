@@ -8,12 +8,13 @@ defmodule TaiichiWeb.RunLiveTest do
   @moduletag :tmp_dir
 
   @definition """
-  start: plan
-  stations:
-    plan:
-      description: Put together an approach
-      next: done
-    done: {}
+  routing:
+    start: plan
+    stations:
+      plan:
+        description: Put together an approach
+        next: done
+      done: {}
   """
 
   setup :register_and_log_in_user
@@ -140,26 +141,27 @@ defmodule TaiichiWeb.RunLiveTest do
 
   describe "the Phase 1 goal Factory" do
     @goal """
-    start: plan
+    routing:
+      start: plan
 
-    stations:
-      plan:
-        description: Put together an implementation approach
-        next: implement
+      stations:
+        plan:
+          description: Put together an implementation approach
+          next: implement
 
-      implement:
-        description: Write the code and tests
-        next: review
+        implement:
+          description: Write the code and tests
+          next: review
 
-      review:
-        description: Review the changes locally
-        next:
-          approved: done
-          rejected: implement
-        rework: [rejected]
+        review:
+          description: Review the changes locally
+          next:
+            approved: done
+            rejected: implement
+          rework: [rejected]
 
-      done:
-        description: The change is finished
+        done:
+          description: The change is finished
     """
 
     setup %{project: project} do

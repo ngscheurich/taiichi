@@ -6,26 +6,27 @@ defmodule TaiichiWeb.FactoryLiveTest do
   alias Taiichi.Factories
 
   @goal_factory """
-  start: plan
+  routing:
+    start: plan
 
-  stations:
-    plan:
-      description: Put together an implementation approach
-      next: implement
+    stations:
+      plan:
+        description: Put together an implementation approach
+        next: implement
 
-    implement:
-      description: Write the code and tests
-      next: review
+      implement:
+        description: Write the code and tests
+        next: review
 
-    review:
-      description: Review the changes locally
-      next:
-        approved: done
-        rejected: implement
-      rework: [rejected]
+      review:
+        description: Review the changes locally
+        next:
+          approved: done
+          rejected: implement
+        rework: [rejected]
 
-    done:
-      description: The change is finished
+      done:
+        description: The change is finished
   """
 
   setup :register_and_log_in_user
@@ -63,7 +64,7 @@ defmodule TaiichiWeb.FactoryLiveTest do
     assert has_element?(
              view,
              "#factory-form",
-             ~s(stations.review.next.approved: unknown station "dne")
+             ~s(routing.stations.review.next.approved: unknown station "dne")
            )
 
     assert Factories.list_factories() == []

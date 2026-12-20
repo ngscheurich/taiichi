@@ -8,11 +8,12 @@ defmodule Taiichi.Runs.StartFailureTest do
   alias Taiichi.{Factories, Projects, Runs}
 
   @definition """
-  start: plan
-  stations:
-    plan:
-      next: done
-    done: {}
+  routing:
+    start: plan
+    stations:
+      plan:
+        next: done
+      done: {}
   """
 
   test "start_run/3 returns an error when the Run's process cannot start" do

@@ -4,11 +4,12 @@ defmodule Taiichi.ProjectsTest do
   alias Taiichi.{Factories, Projects}
 
   @definition """
-  start: work
-  stations:
-    work:
-      next: done
-    done: {}
+  routing:
+    start: work
+    stations:
+      work:
+        next: done
+      done: {}
   """
 
   setup do

@@ -4,14 +4,15 @@ defmodule Taiichi.ReviewsTest do
   alias Taiichi.{Factories, Projects, Reviews, Runs}
 
   @definition """
-  start: review
-  stations:
-    review:
-      next:
-        approved: done
-        rejected: review
-      rework: [rejected]
-    done: {}
+  routing:
+    start: review
+    stations:
+      review:
+        next:
+          approved: done
+          rejected: review
+        rework: [rejected]
+      done: {}
   """
 
   setup do

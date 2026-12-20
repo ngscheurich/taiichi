@@ -6,11 +6,12 @@ defmodule TaiichiWeb.ProjectLiveTest do
   alias Taiichi.{Factories, Projects}
 
   @definition """
-  start: work
-  stations:
-    work:
-      next: done
-    done: {}
+  routing:
+    start: work
+    stations:
+      work:
+        next: done
+      done: {}
   """
 
   setup :register_and_log_in_user

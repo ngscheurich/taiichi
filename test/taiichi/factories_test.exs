@@ -4,11 +4,12 @@ defmodule Taiichi.FactoriesTest do
   alias Taiichi.Factories
 
   @definition """
-  start: a
-  stations:
-    a:
-      next: b
-    b:
+  routing:
+    start: a
+    stations:
+      a:
+        next: b
+      b:
   """
 
   describe "create_factory/1" do
@@ -22,9 +23,12 @@ defmodule Taiichi.FactoriesTest do
 
     test "refuses an invalid definition with path-addressed errors" do
       assert {:error, changeset} =
-               Factories.create_factory(%{name: "Bad", definition: "start: x\nstations:\n  a:\n"})
+               Factories.create_factory(%{
+                 name: "Bad",
+                 definition: "routing:\n  start: x\n  stations:\n    a:\n"
+               })
 
-      assert ~s(start: unknown station "x") in errors_on(changeset).definition
+      assert ~s(routing.start: unknown station "x") in errors_on(changeset).definition
       assert Factories.list_factories() == []
     end
 
@@ -39,7 +43,7 @@ defmodule Taiichi.FactoriesTest do
       {:ok, factory} = Factories.create_factory(%{name: "Simple", definition: @definition})
       [first] = Factories.list_factory_versions(factory)
 
-      changed = String.replace(@definition, "b:", "b:\n    description: Last")
+      changed = String.replace(@definition, "b:", "b:\n        description: Last")
       assert {:ok, factory} = Factories.update_factory(factory, %{definition: changed})
 
       assert [^first, second] = Factories.list_factory_versions(factory)

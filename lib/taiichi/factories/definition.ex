@@ -4,8 +4,12 @@ defmodule Taiichi.Factories.Definition do
 
   `parse/1` returns `{:ok, definition}` or `{:error, errors}`, where each error
   is a string addressed by its path in the YAML, such as
-  `stations.review.next.approved: unknown station "dne"`. Graph checks (unreachable
-  Stations, no reachable Final Station) run only once the structure is valid.
+  `routing.stations.review.next.approved: unknown station "dne"`. Graph checks
+  (unreachable Stations, no reachable Final Station) run only once the structure
+  is valid.
+
+  The top level holds sections. `routing` (`start` and `stations`) is
+  currently the only one.
   """
 
   defstruct [:start, stations: %{}]
@@ -45,7 +49,36 @@ defmodule Taiichi.Factories.Definition do
     end
   end
 
+  @sections ["routing"]
+
   defp build(doc) do
+    errors =
+      section_errors(doc) ++
+        case doc["routing"] do
+          nil -> ["routing: is required"]
+          routing when is_map(routing) -> routing_errors(routing)
+          _ -> ["routing: must be a mapping"]
+        end
+
+    if errors == [] do
+      {:ok, stations} = parse_stations(doc["routing"]["stations"])
+      {:ok, %__MODULE__{start: doc["routing"]["start"], stations: stations}}
+    else
+      {:error, errors}
+    end
+  end
+
+  defp section_errors(doc) do
+    for key <- doc |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort(),
+        key not in @sections do
+      if key in ["start", "stations"],
+        do: "#{key}: belongs under routing",
+        else: "#{key}: unknown section"
+    end
+  end
+
+  # Errors are built relative to `routing`, then prefixed.
+  defp routing_errors(doc) do
     stations = parse_stations(doc["stations"])
 
     errors =
@@ -61,14 +94,7 @@ defmodule Taiichi.Factories.Definition do
           )
       end
 
-    case errors do
-      [] ->
-        {:ok, stations} = stations
-        {:ok, %__MODULE__{start: doc["start"], stations: stations}}
-
-      errors ->
-        {:error, errors}
-    end
+    Enum.map(errors, &"routing.#{&1}")
   end
 
   defp parse_stations(stations) when is_map(stations) and map_size(stations) > 0 do

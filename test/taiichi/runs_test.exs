@@ -5,14 +5,15 @@ defmodule Taiichi.RunsTest do
   alias Taiichi.Runs.{Run, Operation}
 
   @definition """
-  start: plan
-  stations:
-    plan:
-      description: Put together an approach
-      next: implement
-    implement:
-      next: done
-    done: {}
+  routing:
+    start: plan
+    stations:
+      plan:
+        description: Put together an approach
+        next: implement
+      implement:
+        next: done
+      done: {}
   """
 
   setup do
@@ -178,14 +179,15 @@ defmodule Taiichi.RunsTest do
 
   describe "complete_operation/4 on a Station with several successors" do
     @review """
-    start: review
-    stations:
-      review:
-        next:
-          approved: done
-          rejected: review
-        rework: [rejected]
-      done: {}
+    routing:
+      start: review
+      stations:
+        review:
+          next:
+            approved: done
+            rejected: review
+          rework: [rejected]
+        done: {}
     """
 
     setup %{project: project} do
@@ -243,15 +245,16 @@ defmodule Taiichi.RunsTest do
     project: project
   } do
     definition = """
-    start: review
-    stations:
-      review:
-        next:
-          rejected: review
-          sent_back: review
-          approved: done
-        rework: [sent_back]
-      done: {}
+    routing:
+      start: review
+      stations:
+        review:
+          next:
+            rejected: review
+            sent_back: review
+            approved: done
+          rework: [sent_back]
+        done: {}
     """
 
     {:ok, factory} = Factories.create_factory(%{name: "Explicit", definition: definition})

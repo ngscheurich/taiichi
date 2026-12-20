@@ -4,13 +4,14 @@ defmodule Taiichi.Runs.RebuildTest do
   alias Taiichi.{Factories, Projects, Runs}
 
   @definition """
-  start: plan
-  stations:
-    plan:
-      next: implement
-    implement:
-      next: done
-    done: {}
+  routing:
+    start: plan
+    stations:
+      plan:
+        next: implement
+      implement:
+        next: done
+      done: {}
   """
 
   setup do

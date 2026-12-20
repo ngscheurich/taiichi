@@ -7,26 +7,27 @@ Phase 1 is prototyping. These decisions are a starting point, not a contract; ch
 A human takes a **Task** through this **Factory** in the UI, including at least one **Rework** loop, and every transition is persisted:
 
 ```yaml
-start: plan
+routing:
+  start: plan
 
-stations:
-  plan:
-    description: Put together an implementation approach
-    next: implement
+  stations:
+    plan:
+      description: Put together an implementation approach
+      next: implement
 
-  implement:
-    description: Write the code and tests
-    next: review
+    implement:
+      description: Write the code and tests
+      next: review
 
-  review:
-    description: Review the changes locally
-    next:
-      approved: done
-      rejected: implement
-    rework: [rejected]
+    review:
+      description: Review the changes locally
+      next:
+        approved: done
+        rejected: implement
+      rework: [rejected]
 
-  done:
-    description: The change is finished
+    done:
+      description: The change is finished
 ```
 
 Taiichi does not touch the code repository. There is no deployment work; remote use means cloning and building the project.
@@ -40,7 +41,8 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 
 - **Factories** form a global library. A **Project** has a default **Factory**; a **Run** may use any **Factory**.
 - Definitions are YAML, edited in a textarea. Each save creates a **Factory Version**.
-- One parser turns YAML into a validated definition or a list of path-addressed errors (`stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
+- A definition's top level holds sections; `routing` (`start` and `stations`) is currently the only one. Unknown top-level keys are errors.
+- One parser turns YAML into a validated definition or a list of path-addressed errors (`routing.stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
 - Validation rejects a missing `start`, unknown `next` targets, unreachable **Stations**, and **Factories** with no reachable **Final Station**.
 - `next` may be a single **Station** name or a map of **Disposition** to **Station**; a one-entry map is allowed.
 - A **Station** with a **Disposition** map may list its **Rework** **Dispositions** under `rework`; each must be a key of its `next` map.
