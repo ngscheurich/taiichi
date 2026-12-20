@@ -42,3 +42,8 @@ npm-debug.log
 
 # Agent worktrees
 /.claude/worktrees/
+
+# Nix dev shell: project-local Mix and Hex homes, and direnv
+/.nix-mix/
+/.nix-hex/
+/.direnv/
