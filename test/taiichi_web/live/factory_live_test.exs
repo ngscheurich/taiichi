@@ -8,7 +8,7 @@ defmodule TaiichiWeb.FactoryLiveTest do
   @goal_factory """
   start: plan
 
-  nodes:
+  stations:
     plan:
       description: Put together an implementation approach
       next: implement
@@ -59,11 +59,16 @@ defmodule TaiichiWeb.FactoryLiveTest do
     |> form("#factory-form", factory: %{name: "Bad", definition: bad})
     |> render_submit()
 
-    assert has_element?(view, "#factory-form", ~s(nodes.review.next.approved: unknown node "dne"))
+    assert has_element?(
+             view,
+             "#factory-form",
+             ~s(stations.review.next.approved: unknown station "dne")
+           )
+
     assert Factories.list_factories() == []
   end
 
-  test "editing saves a new Factory Version", %{conn: conn} do
+  test "editing saves a new Routing Revision", %{conn: conn} do
     {:ok, factory} = Factories.create_factory(%{name: "Goal", definition: @goal_factory})
     changed = String.replace(@goal_factory, "Write the code", "Write code")
 
@@ -77,7 +82,7 @@ defmodule TaiichiWeb.FactoryLiveTest do
       |> render_submit()
       |> follow_redirect(conn, ~p"/factories")
 
-    assert [_first, second] = Factories.list_factory_versions(factory)
+    assert [_first, second] = Factories.list_routing_revisions(factory)
     assert second.definition == changed
   end
 end

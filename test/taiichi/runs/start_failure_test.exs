@@ -9,7 +9,7 @@ defmodule Taiichi.Runs.StartFailureTest do
 
   @definition """
   start: plan
-  nodes:
+  stations:
     plan:
       next: done
     done: {}

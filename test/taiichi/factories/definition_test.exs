@@ -6,7 +6,7 @@ defmodule Taiichi.Factories.DefinitionTest do
   @goal_factory """
   start: plan
 
-  nodes:
+  stations:
     plan:
       description: Put together an implementation approach
       next: implement
@@ -30,7 +30,7 @@ defmodule Taiichi.Factories.DefinitionTest do
 
     assert definition.start == "plan"
 
-    assert definition.nodes == %{
+    assert definition.stations == %{
              "plan" => %{
                description: "Put together an implementation approach",
                next: "implement"
@@ -44,15 +44,15 @@ defmodule Taiichi.Factories.DefinitionTest do
            }
   end
 
-  test "a Node without next is a Terminal Node" do
-    assert {:ok, definition} = Definition.parse("start: done\nnodes:\n  done: {}\n")
-    assert definition.nodes["done"].next == nil
+  test "a Station without next is a Final Station" do
+    assert {:ok, definition} = Definition.parse("start: done\nstations:\n  done: {}\n")
+    assert definition.stations["done"].next == nil
   end
 
-  test "accepts a one-entry Outcome map" do
+  test "accepts a one-entry Disposition map" do
     yaml = """
     start: a
-    nodes:
+    stations:
       a:
         next:
           ok: b
@@ -60,7 +60,7 @@ defmodule Taiichi.Factories.DefinitionTest do
     """
 
     assert {:ok, definition} = Definition.parse(yaml)
-    assert definition.nodes["a"].next == %{"ok" => "b"}
+    assert definition.stations["a"].next == %{"ok" => "b"}
   end
 
   test "rejects malformed YAML" do
@@ -69,18 +69,18 @@ defmodule Taiichi.Factories.DefinitionTest do
   end
 
   test "rejects a missing start" do
-    assert {:error, ["start: is required"]} = Definition.parse("nodes:\n  a: {}\n")
+    assert {:error, ["start: is required"]} = Definition.parse("stations:\n  a: {}\n")
   end
 
-  test "rejects a start naming an unknown Node" do
-    assert {:error, [~s(start: unknown node "nope")]} =
-             Definition.parse("start: nope\nnodes:\n  a: {}\n")
+  test "rejects a start naming an unknown Station" do
+    assert {:error, [~s(start: unknown station "nope")]} =
+             Definition.parse("start: nope\nstations:\n  a: {}\n")
   end
 
   test "rejects unknown next targets with path-addressed errors" do
     yaml = """
     start: plan
-    nodes:
+    stations:
       plan:
         next: ghost
       review:
@@ -92,40 +92,41 @@ defmodule Taiichi.Factories.DefinitionTest do
     assert {:error, errors} = Definition.parse(yaml)
 
     assert Enum.sort(errors) == [
-             ~s(nodes.plan.next: unknown node "ghost"),
-             ~s(nodes.review.next.approved: unknown node "dne")
+             ~s(stations.plan.next: unknown station "ghost"),
+             ~s(stations.review.next.approved: unknown station "dne")
            ]
   end
 
-  test "rejects missing or empty nodes" do
-    assert {:error, ["nodes: is required"]} = Definition.parse("start: a\n")
+  test "rejects missing or empty stations" do
+    assert {:error, ["stations: is required"]} = Definition.parse("start: a\n")
 
-    assert {:error, ["nodes: must be a non-empty mapping of node names"]} =
-             Definition.parse("start: a\nnodes: []\n")
+    assert {:error, ["stations: must be a non-empty mapping of station names"]} =
+             Definition.parse("start: a\nstations: []\n")
   end
 
-  test "rejects a next that is neither a Node name nor an Outcome map" do
+  test "rejects a next that is neither a Station name nor a Disposition map" do
     yaml = """
     start: a
-    nodes:
+    stations:
       a:
         next: [b]
       b:
     """
 
-    assert {:error, ["nodes.a.next: must be a node name or a map of outcome to node name"]} =
+    assert {:error,
+            ["stations.a.next: must be a station name or a map of disposition to station name"]} =
              Definition.parse(yaml)
   end
 
   test "rejects an empty or non-mapping document" do
     assert {:error, ["definition must be a mapping"]} = Definition.parse("- a\n")
-    assert {:error, ["start: is required", "nodes: is required"]} = Definition.parse("")
+    assert {:error, ["start: is required", "stations: is required"]} = Definition.parse("")
   end
 
-  test "rejects a Node unreachable from start" do
+  test "rejects a Station unreachable from start" do
     yaml = """
     start: a
-    nodes:
+    stations:
       a:
         next: done
       orphan:
@@ -133,26 +134,26 @@ defmodule Taiichi.Factories.DefinitionTest do
       done:
     """
 
-    assert {:error, ["nodes.orphan: unreachable from start"]} = Definition.parse(yaml)
+    assert {:error, ["stations.orphan: unreachable from start"]} = Definition.parse(yaml)
   end
 
-  test "rejects a Factory with no reachable Terminal Node" do
+  test "rejects a Factory with no reachable Final Station" do
     yaml = """
     start: a
-    nodes:
+    stations:
       a:
         next: b
       b:
         next: a
     """
 
-    assert {:error, ["start: no Terminal Node is reachable"]} = Definition.parse(yaml)
+    assert {:error, ["start: no Final Station is reachable"]} = Definition.parse(yaml)
   end
 
-  test "accepts a rejection loop when a Terminal Node is reachable" do
+  test "accepts a rejection loop when a Final Station is reachable" do
     yaml = """
     start: implement
-    nodes:
+    stations:
       implement:
         next: review
       review:

@@ -10,7 +10,7 @@ defmodule TaiichiWeb.FactoryLive.Form do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <.header>
         {@page_title}
-        <:subtitle>Each save creates a new Factory Version.</:subtitle>
+        <:subtitle>Each save creates a new Routing Revision.</:subtitle>
       </.header>
 
       <.form for={@form} id="factory-form" phx-change="validate" phx-submit="save">
@@ -46,7 +46,7 @@ defmodule TaiichiWeb.FactoryLive.Form do
 
   defp apply_action(socket, :edit, %{"id" => id}) do
     factory = Factories.get_factory!(id)
-    factory = %{factory | definition: Factories.latest_version(factory).definition}
+    factory = %{factory | definition: Factories.latest_revision(factory).definition}
 
     socket
     |> assign(:page_title, "Edit #{factory.name}")

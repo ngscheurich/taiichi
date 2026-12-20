@@ -1,7 +1,7 @@
 defmodule Taiichi.Reviews.Provider do
   @moduledoc """
-  Behaviour for the Review dimension: how a review of a Operation on a Node with
-  several successors arrives, for the open Operation `operation_id`, from the scope's user. `params` carry `"outcome"` and `"artifact"`
+  Behaviour for the Review dimension: how a review of an Operation on a Station with
+  several successors arrives, for the open Operation `operation_id`, from the scope's user. `params` carry `"disposition"` and `"artifact"`
   (Markdown); a rejection needs an Artifact.
   """
 
@@ -13,12 +13,12 @@ defmodule Taiichi.Reviews.Provider do
               operation_id :: integer(),
               params :: map()
             ) ::
-              {:ok, next_node :: String.t()}
+              {:ok, next_station :: String.t()}
               | {:error,
                  :not_active
                  | :stale_operation
-                 | :outcome_required
-                 | :unknown_outcome
+                 | :disposition_required
+                 | :unknown_disposition
                  | :artifact_required
                  | term()}
 end

@@ -12,16 +12,16 @@ defmodule TaiichiWeb.RunLive.Show do
         {@title}
         <:subtitle>
           <span class="font-mono text-xs">{@run.task_path}</span>
-          · {@run.factory_version.factory.name} · <span id="run-status">{@run.status}</span>
+          · {@run.routing_revision.factory.name} · <span id="run-status">{@run.status}</span>
         </:subtitle>
         <:actions>
           <.button
             :if={@run.status == :active}
-            id="abandon-run"
-            phx-click="abandon"
-            data-confirm="Abandon this Run? It cannot be resumed."
+            id="scrap-run"
+            phx-click="scrap"
+            data-confirm="Scrap this Run? It cannot be resumed."
           >
-            <.icon name="hero-x-circle" /> Abandon
+            <.icon name="hero-x-circle" /> Scrap
           </.button>
           <.button id="back-to-task" navigate={task_path(@project, @run.task_path)}>
             <.icon name="hero-arrow-left" /> Task
@@ -40,9 +40,9 @@ defmodule TaiichiWeb.RunLive.Show do
       </div>
 
       <section class="rounded-box border border-base-300 p-6">
-        <p class="text-xs uppercase tracking-wide opacity-60">Current Node</p>
-        <h2 id="run-node" class="mt-1 font-mono text-xl font-semibold">{@current.node}</h2>
-        <p :if={@current.description} id="run-node-description" class="mt-2 text-sm">
+        <p class="text-xs uppercase tracking-wide opacity-60">Current Station</p>
+        <h2 id="run-station" class="mt-1 font-mono text-xl font-semibold">{@current.station}</h2>
+        <p :if={@current.description} id="run-station-description" class="mt-2 text-sm">
           {@current.description}
         </p>
 
@@ -54,21 +54,21 @@ defmodule TaiichiWeb.RunLive.Show do
           class="mt-6"
         >
           <input type="hidden" name={@form[:operation_id].name} value={@current.operation_id} />
-          <fieldset :if={@current.outcomes != []} id="outcomes" class="mb-4">
-            <legend class="mb-2 text-sm font-medium">Outcome</legend>
+          <fieldset :if={@current.dispositions != []} id="dispositions" class="mb-4">
+            <legend class="mb-2 text-sm font-medium">Disposition</legend>
             <div class="flex flex-wrap gap-4">
               <label
-                :for={outcome <- @current.outcomes}
+                :for={disposition <- @current.dispositions}
                 class="flex cursor-pointer items-center gap-2"
               >
                 <input
                   type="radio"
-                  name={@form[:outcome].name}
-                  value={outcome}
-                  checked={@form[:outcome].value == outcome}
+                  name={@form[:disposition].name}
+                  value={disposition}
+                  checked={@form[:disposition].value == disposition}
                   class="radio radio-sm radio-primary"
                 />
-                <span class="font-mono text-sm">{outcome}</span>
+                <span class="font-mono text-sm">{disposition}</span>
               </label>
             </div>
           </fieldset>
@@ -76,7 +76,7 @@ defmodule TaiichiWeb.RunLive.Show do
             field={@form[:artifact]}
             type="textarea"
             label={
-              if Enum.any?(@current.outcomes, &Definition.rejection?/1),
+              if Enum.any?(@current.dispositions, &Definition.rejection?/1),
                 do: "Artifact (Markdown, required to reject)",
                 else: "Artifact (Markdown, optional)"
             }
@@ -99,23 +99,23 @@ defmodule TaiichiWeb.RunLive.Show do
           >
             <div class="flex items-baseline justify-between gap-4">
               <span>
-                <span class="operation-node font-mono font-semibold">{operation.node}</span>
+                <span class="operation-station font-mono font-semibold">{operation.station}</span>
                 <span
-                  :if={operation.outcome}
+                  :if={operation.disposition}
                   class={[
-                    "operation-outcome badge badge-sm ml-2 font-mono",
-                    if(Definition.rejection?(operation.outcome),
+                    "operation-disposition badge badge-sm ml-2 font-mono",
+                    if(Definition.rejection?(operation.disposition),
                       do: "badge-error",
                       else: "badge-success"
                     )
                   ]}
                 >
-                  {operation.outcome}
+                  {operation.disposition}
                 </span>
               </span>
               <span class="text-xs opacity-60">
                 <%= if operation.completed_at do %>
-                  <span class="operation-actor">{operation.actor && operation.actor.email}</span>
+                  <span class="operation-operator">{operation.operator && operation.operator.email}</span>
                   · {Calendar.strftime(operation.completed_at, "%Y-%m-%d %H:%M UTC")}
                 <% else %>
                   open
@@ -158,14 +158,14 @@ defmodule TaiichiWeb.RunLive.Show do
         _ -> nil
       end
 
-    # Nodes with several successors are reviewed through the Review provider.
+    # Stations with several successors are reviewed through the Review provider.
     result =
-      if current.outcomes == [],
+      if current.dispositions == [],
         do: Runs.complete_operation(scope, run.id, operation_id, params),
         else: Reviews.submit_review(scope, run.id, operation_id, params)
 
     case result do
-      {:ok, _node} ->
+      {:ok, _station} ->
         {:noreply, socket |> clear_flash() |> assign_run(Runs.get_run!(run.id))}
 
       {:error, :not_active} ->
@@ -188,12 +188,12 @@ defmodule TaiichiWeb.RunLive.Show do
     end
   end
 
-  def handle_event("abandon", _params, socket) do
+  def handle_event("scrap", _params, socket) do
     {kind, message} =
-      case Runs.abandon_run(socket.assigns.run.id) do
-        {:ok, _} -> {:info, "Run abandoned"}
+      case Runs.scrap_run(socket.assigns.run.id) do
+        {:ok, _} -> {:info, "Run scrapped"}
         {:error, :not_active} -> {:error, "This Run is not active"}
-        {:error, _reason} -> {:error, "Could not abandon the Run. Try again."}
+        {:error, _reason} -> {:error, "Could not scrap the Run. Try again."}
       end
 
     {:noreply,
@@ -228,15 +228,15 @@ defmodule TaiichiWeb.RunLive.Show do
     """
   end
 
-  defp error_message(:outcome_required), do: "Pick an Outcome."
-  defp error_message(:unknown_outcome), do: "Pick one of this Node's Outcomes."
+  defp error_message(:disposition_required), do: "Pick a Disposition."
+  defp error_message(:unknown_disposition), do: "Pick one of this Station's Dispositions."
   defp error_message(:artifact_required), do: "A rejection needs an Artifact."
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
   defp assign_run(socket, run) do
     socket
     |> assign(run: run, current: Runs.current_step(run))
-    |> assign(:form, to_form(%{"artifact" => "", "outcome" => nil}, as: :operation))
+    |> assign(:form, to_form(%{"artifact" => "", "disposition" => nil}, as: :operation))
     |> stream(:operations, run.operations, reset: true)
   end
 end

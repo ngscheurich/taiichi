@@ -4,36 +4,36 @@ defmodule Taiichi.Factories.Definition do
 
   `parse/1` returns `{:ok, definition}` or `{:error, errors}`, where each error
   is a string addressed by its path in the YAML, such as
-  `nodes.review.next.approved: unknown node "dne"`. Graph checks (unreachable
-  Nodes, no reachable Terminal Node) run only once the structure is valid.
+  `stations.review.next.approved: unknown station "dne"`. Graph checks (unreachable
+  Stations, no reachable Final Station) run only once the structure is valid.
   """
 
-  defstruct [:start, nodes: %{}]
+  defstruct [:start, stations: %{}]
 
   @type next :: nil | String.t() | %{String.t() => String.t()}
   @type t :: %__MODULE__{
           start: String.t(),
-          nodes: %{String.t() => %{description: String.t() | nil, next: next}}
+          stations: %{String.t() => %{description: String.t() | nil, next: next}}
         }
 
   @rejection "rejected"
 
-  @doc "The Outcomes of `node`, sorted; `[]` unless it has several successors."
-  @spec outcomes(t(), String.t()) :: [String.t()]
-  def outcomes(%__MODULE__{nodes: nodes}, node) do
-    case nodes[node].next do
+  @doc "The Dispositions of `station`, sorted; `[]` unless it has several successors."
+  @spec dispositions(t(), String.t()) :: [String.t()]
+  def dispositions(%__MODULE__{stations: stations}, station) do
+    case stations[station].next do
       next when is_map(next) -> next |> Map.keys() |> Enum.sort()
       _ -> []
     end
   end
 
-  @doc "Whether `node` is a Terminal Node: one without successors."
-  @spec terminal?(t(), String.t()) :: boolean()
-  def terminal?(%__MODULE__{nodes: nodes}, node), do: nodes[node].next == nil
+  @doc "Whether `station` is a Final Station: one without successors."
+  @spec final?(t(), String.t()) :: boolean()
+  def final?(%__MODULE__{stations: stations}, station), do: stations[station].next == nil
 
-  @doc "Whether `outcome` is the rejection Outcome, which requires an Artifact."
+  @doc "Whether `disposition` is the rejection Disposition, which requires an Artifact."
   @spec rejection?(String.t() | nil) :: boolean()
-  def rejection?(outcome), do: outcome == @rejection
+  def rejection?(disposition), do: disposition == @rejection
 
   @spec parse(String.t()) :: {:ok, t()} | {:error, [String.t()]}
   def parse(yaml) when is_binary(yaml) do
@@ -45,36 +45,36 @@ defmodule Taiichi.Factories.Definition do
   end
 
   defp build(doc) do
-    nodes = parse_nodes(doc["nodes"])
+    stations = parse_stations(doc["stations"])
 
     errors =
-      case nodes do
+      case stations do
         {:error, errors} ->
           start_errors(doc["start"], nil) ++ errors
 
-        {:ok, nodes} ->
+        {:ok, stations} ->
           with_graph_errors(
-            start_errors(doc["start"], nodes) ++ next_errors(nodes),
+            start_errors(doc["start"], stations) ++ next_errors(stations),
             doc["start"],
-            nodes
+            stations
           )
       end
 
     case errors do
       [] ->
-        {:ok, nodes} = nodes
-        {:ok, %__MODULE__{start: doc["start"], nodes: nodes}}
+        {:ok, stations} = stations
+        {:ok, %__MODULE__{start: doc["start"], stations: stations}}
 
       errors ->
         {:error, errors}
     end
   end
 
-  defp parse_nodes(nodes) when is_map(nodes) and map_size(nodes) > 0 do
+  defp parse_stations(stations) when is_map(stations) and map_size(stations) > 0 do
     {parsed, errors} =
-      Enum.reduce(nodes, {%{}, []}, fn {name, node}, {parsed, errors} ->
-        case parse_node(to_string(name), node) do
-          {:ok, node} -> {Map.put(parsed, to_string(name), node), errors}
+      Enum.reduce(stations, {%{}, []}, fn {name, station}, {parsed, errors} ->
+        case parse_station(to_string(name), station) do
+          {:ok, station} -> {Map.put(parsed, to_string(name), station), errors}
           {:error, error} -> {parsed, errors ++ [error]}
         end
       end)
@@ -82,82 +82,87 @@ defmodule Taiichi.Factories.Definition do
     if errors == [], do: {:ok, parsed}, else: {:error, errors}
   end
 
-  defp parse_nodes(nil), do: {:error, ["nodes: is required"]}
-  defp parse_nodes(_), do: {:error, ["nodes: must be a non-empty mapping of node names"]}
+  defp parse_stations(nil), do: {:error, ["stations: is required"]}
+  defp parse_stations(_), do: {:error, ["stations: must be a non-empty mapping of station names"]}
 
-  defp parse_node(_name, nil), do: {:ok, %{description: nil, next: nil}}
+  defp parse_station(_name, nil), do: {:ok, %{description: nil, next: nil}}
 
-  defp parse_node(name, node) when is_map(node) do
-    description = node["description"]
+  defp parse_station(name, station) when is_map(station) do
+    description = station["description"]
 
     cond do
       not (is_nil(description) or is_binary(description)) ->
-        {:error, "nodes.#{name}.description: must be text"}
+        {:error, "stations.#{name}.description: must be text"}
 
-      not valid_next?(node["next"]) ->
-        {:error, "nodes.#{name}.next: must be a node name or a map of outcome to node name"}
+      not valid_next?(station["next"]) ->
+        {:error,
+         "stations.#{name}.next: must be a station name or a map of disposition to station name"}
 
       true ->
-        {:ok, %{description: description, next: node["next"]}}
+        {:ok, %{description: description, next: station["next"]}}
     end
   end
 
-  defp parse_node(name, _), do: {:error, "nodes.#{name}: must be a mapping"}
+  defp parse_station(name, _), do: {:error, "stations.#{name}: must be a mapping"}
 
   defp valid_next?(next) when is_nil(next) or is_binary(next), do: true
 
   defp valid_next?(next) when is_map(next) and map_size(next) > 0,
-    do: Enum.all?(next, fn {outcome, node} -> is_binary(outcome) and is_binary(node) end)
+    do:
+      Enum.all?(next, fn {disposition, station} ->
+        is_binary(disposition) and is_binary(station)
+      end)
 
   defp valid_next?(_), do: false
 
-  defp start_errors(nil, _nodes), do: ["start: is required"]
+  defp start_errors(nil, _stations), do: ["start: is required"]
 
   defp start_errors(_start, nil), do: []
 
-  defp start_errors(start, nodes) do
-    if Map.has_key?(nodes, start), do: [], else: [~s(start: unknown node "#{start}")]
+  defp start_errors(start, stations) do
+    if Map.has_key?(stations, start), do: [], else: [~s(start: unknown station "#{start}")]
   end
 
-  defp next_errors(nodes) do
-    for {name, %{next: next}} <- Enum.sort(nodes),
+  defp next_errors(stations) do
+    for {name, %{next: next}} <- Enum.sort(stations),
         {path, target} <- targets(name, next),
-        not Map.has_key?(nodes, target) do
-      ~s(#{path}: unknown node "#{target}")
+        not Map.has_key?(stations, target) do
+      ~s(#{path}: unknown station "#{target}")
     end
   end
 
-  defp with_graph_errors([], start, nodes), do: graph_errors(start, nodes)
-  defp with_graph_errors(errors, _start, _nodes), do: errors
+  defp with_graph_errors([], start, stations), do: graph_errors(start, stations)
+  defp with_graph_errors(errors, _start, _stations), do: errors
 
-  defp graph_errors(start, nodes) do
-    reachable = reachable(nodes, [start], MapSet.new())
+  defp graph_errors(start, stations) do
+    reachable = reachable(stations, [start], MapSet.new())
 
     unreachable =
-      for name <- nodes |> Map.keys() |> Enum.sort(), name not in reachable do
-        "nodes.#{name}: unreachable from start"
+      for name <- stations |> Map.keys() |> Enum.sort(), name not in reachable do
+        "stations.#{name}: unreachable from start"
       end
 
-    if Enum.any?(reachable, &is_nil(nodes[&1].next)),
+    if Enum.any?(reachable, &is_nil(stations[&1].next)),
       do: unreachable,
-      else: unreachable ++ ["start: no Terminal Node is reachable"]
+      else: unreachable ++ ["start: no Final Station is reachable"]
   end
 
-  defp reachable(_nodes, [], seen), do: seen
+  defp reachable(_stations, [], seen), do: seen
 
-  defp reachable(nodes, [name | rest], seen) do
+  defp reachable(stations, [name | rest], seen) do
     if name in seen do
-      reachable(nodes, rest, seen)
+      reachable(stations, rest, seen)
     else
-      successors = for {_path, target} <- targets(name, nodes[name].next), do: target
-      reachable(nodes, successors ++ rest, MapSet.put(seen, name))
+      successors = for {_path, target} <- targets(name, stations[name].next), do: target
+      reachable(stations, successors ++ rest, MapSet.put(seen, name))
     end
   end
 
   defp targets(_name, nil), do: []
-  defp targets(name, next) when is_binary(next), do: [{"nodes.#{name}.next", next}]
+  defp targets(name, next) when is_binary(next), do: [{"stations.#{name}.next", next}]
 
   defp targets(name, next) do
-    for {outcome, target} <- Enum.sort(next), do: {"nodes.#{name}.next.#{outcome}", target}
+    for {disposition, target} <- Enum.sort(next),
+        do: {"stations.#{name}.next.#{disposition}", target}
   end
 end

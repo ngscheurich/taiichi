@@ -2,13 +2,13 @@ defmodule Taiichi.Factories.Factory do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Taiichi.Factories.{Definition, FactoryVersion}
+  alias Taiichi.Factories.{Definition, RoutingRevision}
 
   schema "factories" do
     field :name, :string
     field :definition, :string, virtual: true
 
-    has_many :versions, FactoryVersion
+    has_many :revisions, RoutingRevision
 
     timestamps(type: :utc_datetime)
   end

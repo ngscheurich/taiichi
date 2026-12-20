@@ -7,7 +7,7 @@ defmodule TaiichiWeb.ProjectLiveTest do
 
   @definition """
   start: work
-  nodes:
+  stations:
     work:
       next: done
     done: {}

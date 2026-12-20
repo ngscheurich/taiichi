@@ -5,7 +5,7 @@ defmodule Taiichi.Runs.RebuildTest do
 
   @definition """
   start: plan
-  nodes:
+  stations:
     plan:
       next: implement
     implement:
@@ -36,20 +36,20 @@ defmodule Taiichi.Runs.RebuildTest do
 
   test "rebuilds a process for each active Run only", %{factory: f, project: p, scope: scope} do
     {:ok, active} = Runs.start_run(p, "a.md", f)
-    {:ok, abandoned} = Runs.start_run(p, "b.md", f)
+    {:ok, scrapped} = Runs.start_run(p, "b.md", f)
     {:ok, completed} = Runs.start_run(p, "c.md", f)
-    {:ok, _} = Runs.abandon_run(abandoned.id)
+    {:ok, _} = Runs.scrap_run(scrapped.id)
     {:ok, _} = complete_open_operation(scope, completed.id, %{})
     {:ok, "done"} = complete_open_operation(scope, completed.id, %{})
 
     restart()
 
     assert is_pid(Runs.whereis(active.id))
-    assert Runs.whereis(abandoned.id) == nil
+    assert Runs.whereis(scrapped.id) == nil
     assert Runs.whereis(completed.id) == nil
   end
 
-  test "a rebuilt Run continues on the same Node and Operation", %{
+  test "a rebuilt Run continues on the same Station and Operation", %{
     factory: f,
     project: p,
     scope: scope
@@ -60,22 +60,22 @@ defmodule Taiichi.Runs.RebuildTest do
 
     restart()
 
-    assert Runs.current_node(run.id) == {:ok, "implement"}
+    assert Runs.current_station(run.id) == {:ok, "implement"}
     assert {:ok, "done"} = complete_open_operation(scope, run.id, %{"artifact" => "shipped"})
 
     operations = Runs.get_run!(run.id).operations
-    assert Enum.map(operations, & &1.node) == ["plan", "implement", "done"]
+    assert Enum.map(operations, & &1.station) == ["plan", "implement", "done"]
     assert Enum.at(operations, 1).id == open_operation.id
     assert Enum.at(operations, 1).artifact.body == "shipped"
     assert Runs.get_run!(run.id).status == :completed
   end
 
-  test "a rebuilt Run can be abandoned", %{factory: f, project: p} do
+  test "a rebuilt Run can be scrapped", %{factory: f, project: p} do
     {:ok, run} = Runs.start_run(p, "a.md", f)
 
     restart()
 
-    assert {:ok, %{status: :abandoned}} = Runs.abandon_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
     assert Runs.whereis(run.id) == nil
   end
 
@@ -84,12 +84,12 @@ defmodule Taiichi.Runs.RebuildTest do
     project: p
   } do
     {:ok, good} = Runs.start_run(p, "a.md", f)
-    version = Taiichi.Factories.latest_version(f)
+    revision = Taiichi.Factories.latest_revision(f)
     # An active Run with no Operation has nothing to resume on.
     broken =
       Repo.insert!(%Taiichi.Runs.Run{
         project_id: p.id,
-        factory_version_id: version.id,
+        routing_revision_id: revision.id,
         task_path: "b.md"
       })
 
@@ -124,7 +124,7 @@ defmodule Taiichi.Runs.RebuildTest do
 
     await_rebuild()
 
-    assert Runs.current_node(run.id) == {:ok, "plan"}
+    assert Runs.current_station(run.id) == {:ok, "plan"}
   end
 
   # Waits for the rebuild that follows a restart of the Runs supervisor.

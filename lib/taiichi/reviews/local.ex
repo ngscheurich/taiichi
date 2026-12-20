@@ -1,7 +1,7 @@
 defmodule Taiichi.Reviews.Local do
   @moduledoc """
   The Local Review provider: a human reviews in the built-in Run view, reading
-  earlier Artifacts, writing an Artifact and picking an Outcome.
+  earlier Artifacts, writing an Artifact and picking a Disposition.
   """
   @behaviour Taiichi.Reviews.Provider
 

@@ -9,7 +9,7 @@ A human takes a **Task** through this **Factory** in the UI, including at least 
 ```yaml
 start: plan
 
-nodes:
+stations:
   plan:
     description: Put together an implementation approach
     next: implement
@@ -33,21 +33,21 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 ## Users
 
 - Single user via `phx.gen.auth`.
-- Every **Operation** records its **Actor**, so agents can act in Phase 2 without changing history.
+- Every **Operation** records its **Operator**, so agents can act in Phase 2 without changing history.
 
 ## Factories
 
 - **Factories** form a global library. A **Project** has a default **Factory**; a **Run** may use any **Factory**.
-- Definitions are YAML, edited in a textarea. Each save creates a **Factory Version**.
-- One parser turns YAML into a validated definition or a list of path-addressed errors (`nodes.review.next.approved: unknown node "dne"`). Saving and starting a **Run** both use it.
-- Validation rejects a missing `start`, unknown `next` targets, unreachable **Nodes**, and **Factories** with no reachable **Terminal Node**.
-- `next` may be a single **Node** name or a map of **Outcome** to **Node**; a one-entry map is allowed.
+- Definitions are YAML, edited in a textarea. Each save creates a **Routing Revision**.
+- One parser turns YAML into a validated definition or a list of path-addressed errors (`stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
+- Validation rejects a missing `start`, unknown `next` targets, unreachable **Stations**, and **Factories** with no reachable **Final Station**.
+- `next` may be a single **Station** name or a map of **Disposition** to **Station**; a one-entry map is allowed.
 
 ## Runs
 
-- A **Task** may have several concurrent **Runs**. Each **Run** has one **Task** and one **Factory Version**.
-- A **Run** ends completed (reached a **Terminal Node**) or abandoned (by a human). A failed status arrives with agents.
-- Completing an **Operation** on a **Node** with several successors requires an **Outcome**.
+- A **Task** may have several concurrent **Runs**. Each **Run** has one **Task** and one **Routing Revision**.
+- A **Run** ends completed (reached a **Final Station**) or scrapped (by a human). A failed status arrives with agents.
+- Completing an **Operation** on a **Station** with several successors requires a **Disposition**.
 - **Artifacts** are Markdown text in Phase 1, stored only in the database. Later **Operations** in the same **Run** can see earlier **Artifacts**. A rejection requires one.
 
 ## Engine
@@ -61,7 +61,7 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 
 - Behaviours for the Task and Review dimensions, each with a Local implementation only. No registry or provider settings UI.
 - **Local Task provider**: hand-edited `.md` files in a per-**Project** Task directory. Taiichi only reads them. A **Task** is identified by its path relative to that directory. Title and description are read on demand, not copied. A **Run** whose **Task** file is missing continues and shows a warning.
-- **Local Review provider**: the built-in UI where a human reads prior **Artifacts**, writes an **Artifact**, and picks an **Outcome**.
+- **Local Review provider**: the built-in UI where a human reads prior **Artifacts**, writes an **Artifact**, and picks a **Disposition**.
 
 ## Screens
 
@@ -69,4 +69,4 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 2. Factories: list, and a textarea editor with inline parse errors.
 3. Project → Tasks: list.
 4. Task → Runs: list, and Start Run with a **Factory** picker.
-5. Run: **Operation** timeline with **Artifacts** and **Outcomes**, the current **Node**'s completion form, and Abandon.
+5. Run: **Operation** timeline with **Artifacts** and **Dispositions**, the current **Station**'s completion form, and Scrap.

@@ -9,7 +9,7 @@ defmodule TaiichiWeb.TaskLiveTest do
 
   @definition """
   start: work
-  nodes:
+  stations:
     work:
       next: done
     done: {}

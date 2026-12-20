@@ -73,13 +73,13 @@ defmodule TaiichiWeb.TaskLive.Show do
             >
               <span class="min-w-0">
                 <span class="font-medium">Run {run.id}</span>
-                <span class="opacity-70">· {run.factory_version.factory.name}</span>
+                <span class="opacity-70">· {run.routing_revision.factory.name}</span>
                 <span class="run-started block text-xs opacity-60">
                   Started {Calendar.strftime(run.inserted_at, "%Y-%m-%d %H:%M UTC")}
                 </span>
               </span>
               <span class="flex items-center gap-3 text-sm">
-                <span class="font-mono opacity-80">{Runs.latest_node(run)}</span>
+                <span class="font-mono opacity-80">{Runs.latest_station(run)}</span>
                 <span class={[
                   "badge badge-sm",
                   status_class(run.status)
@@ -126,5 +126,5 @@ defmodule TaiichiWeb.TaskLive.Show do
 
   defp status_class(:active), do: "badge-primary"
   defp status_class(:completed), do: "badge-success"
-  defp status_class(:abandoned), do: "badge-ghost"
+  defp status_class(:scrapped), do: "badge-ghost"
 end

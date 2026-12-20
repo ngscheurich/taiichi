@@ -5,7 +5,7 @@ defmodule Taiichi.ReviewsTest do
 
   @definition """
   start: review
-  nodes:
+  stations:
     review:
       next:
         approved: done
@@ -29,22 +29,22 @@ defmodule Taiichi.ReviewsTest do
     %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
   end
 
-  test "the Local Review provider completes the open Operation with the Outcome", %{
+  test "the Local Review provider completes the open Operation with the Disposition", %{
     run: run,
     scope: scope
   } do
     [operation] = Runs.get_run!(run.id).operations
 
-    assert Reviews.submit_review(scope, run.id, operation.id, %{"outcome" => "rejected"}) ==
+    assert Reviews.submit_review(scope, run.id, operation.id, %{"disposition" => "rejected"}) ==
              {:error, :artifact_required}
 
     assert {:ok, "done"} =
              Reviews.submit_review(scope, run.id, operation.id, %{
-               "outcome" => "approved",
+               "disposition" => "approved",
                "artifact" => "LGTM"
              })
 
-    assert [%{outcome: "approved", artifact: %{body: "LGTM"}}, _] =
+    assert [%{disposition: "approved", artifact: %{body: "LGTM"}}, _] =
              Runs.get_run!(run.id).operations
   end
 end

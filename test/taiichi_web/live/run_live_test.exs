@@ -9,7 +9,7 @@ defmodule TaiichiWeb.RunLiveTest do
 
   @definition """
   start: plan
-  nodes:
+  stations:
     plan:
       description: Put together an approach
       next: done
@@ -42,7 +42,7 @@ defmodule TaiichiWeb.RunLiveTest do
     assert has_element?(view, "#start-run-form option[value='#{simple.id}'][selected]")
   end
 
-  test "starting a Run opens the Run view on the start Node", %{
+  test "starting a Run opens the Run view on the start Station", %{
     conn: conn,
     project: project,
     other: other
@@ -55,12 +55,12 @@ defmodule TaiichiWeb.RunLiveTest do
       |> render_submit()
       |> follow_redirect(conn)
 
-    assert has_element?(view, "#run-node", "plan")
-    assert has_element?(view, "#run-node-description", "Put together an approach")
+    assert has_element?(view, "#run-station", "plan")
+    assert has_element?(view, "#run-station-description", "Put together an approach")
     refute has_element?(view, "#task-missing")
 
     [run] = Runs.list_runs(project, "fix.md")
-    assert run.factory_version.factory_id == other.id
+    assert run.routing_revision.factory_id == other.id
     assert Runs.whereis(run.id)
   end
 
@@ -91,7 +91,7 @@ defmodule TaiichiWeb.RunLiveTest do
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
 
     assert has_element?(view, "#task-missing")
-    assert has_element?(view, "#run-node", "plan")
+    assert has_element?(view, "#run-station", "plan")
   end
 
   test "completing Operations shows the timeline with Artifacts and completes the Run", %{
@@ -108,19 +108,19 @@ defmodule TaiichiWeb.RunLiveTest do
     |> render_submit()
 
     [plan, done] = Runs.get_run!(run.id).operations
-    assert plan.actor_id == user.id
+    assert plan.operator_id == user.id
 
-    assert has_element?(view, "#run-node", "done")
+    assert has_element?(view, "#run-station", "done")
     assert has_element?(view, "#run-status", "completed")
     refute has_element?(view, "#complete-operation-form")
-    assert has_element?(view, "#operations-#{plan.id} .operation-node", "plan")
-    assert has_element?(view, "#operations-#{plan.id} .operation-actor", user.email)
+    assert has_element?(view, "#operations-#{plan.id} .operation-station", "plan")
+    assert has_element?(view, "#operations-#{plan.id} .operation-operator", user.email)
     assert has_element?(view, "#operations-#{plan.id} .operation-artifact strong", "hammer")
-    assert has_element?(view, "#operations-#{done.id} .operation-node", "done")
+    assert has_element?(view, "#operations-#{done.id} .operation-station", "done")
     assert has_element?(view, "#operations > :first-child#operations-#{plan.id}")
   end
 
-  test "abandoning a Run from the Run view shows it abandoned on the Task page", %{
+  test "scrapping a Run from the Run view shows it scrapped on the Task page", %{
     conn: conn,
     project: project,
     simple: simple
@@ -128,21 +128,21 @@ defmodule TaiichiWeb.RunLiveTest do
     {:ok, run} = Runs.start_run(project, "fix.md", simple)
 
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
-    view |> element("#abandon-run") |> render_click()
+    view |> element("#scrap-run") |> render_click()
 
-    assert has_element?(view, "#run-status", "abandoned")
-    refute has_element?(view, "#abandon-run")
+    assert has_element?(view, "#run-status", "scrapped")
+    refute has_element?(view, "#scrap-run")
     refute Runs.whereis(run.id)
 
     {:ok, task_view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
-    assert has_element?(task_view, "#runs-#{run.id}", "abandoned")
+    assert has_element?(task_view, "#runs-#{run.id}", "scrapped")
   end
 
   describe "the Phase 1 goal Factory" do
     @goal """
     start: plan
 
-    nodes:
+    stations:
       plan:
         description: Put together an implementation approach
         next: implement
@@ -167,34 +167,37 @@ defmodule TaiichiWeb.RunLiveTest do
       %{run: run}
     end
 
-    test "a review needs an Outcome, and a rejection needs an Artifact", %{conn: conn, run: run} do
+    test "a review needs a Disposition, and a rejection needs an Artifact", %{
+      conn: conn,
+      run: run
+    } do
       {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
-      refute has_element?(view, "#complete-operation-form input[name='operation[outcome]']")
+      refute has_element?(view, "#complete-operation-form input[name='operation[disposition]']")
 
       complete(view, %{artifact: "Plan"})
       complete(view, %{artifact: "Code"})
 
       assert has_element?(
                view,
-               "#complete-operation-form input[name='operation[outcome]'][value='approved']"
+               "#complete-operation-form input[name='operation[disposition]'][value='approved']"
              )
 
       assert has_element?(
                view,
-               "#complete-operation-form input[name='operation[outcome]'][value='rejected']"
+               "#complete-operation-form input[name='operation[disposition]'][value='rejected']"
              )
 
       complete(view, %{artifact: "Looks fine"})
       assert has_element?(view, "#flash-error")
-      assert has_element?(view, "#run-node", "review")
+      assert has_element?(view, "#run-station", "review")
 
-      complete(view, %{outcome: "rejected", artifact: ""})
+      complete(view, %{disposition: "rejected", artifact: ""})
       assert has_element?(view, "#flash-error")
-      assert has_element?(view, "#run-node", "review")
+      assert has_element?(view, "#run-station", "review")
       assert [_, _, %{completed_at: nil}] = Runs.get_run!(run.id).operations
     end
 
-    test "submitting a Operation completed elsewhere refreshes the Run instead", %{
+    test "submitting an Operation completed elsewhere refreshes the Run instead", %{
       conn: conn,
       run: run
     } do
@@ -206,9 +209,9 @@ defmodule TaiichiWeb.RunLiveTest do
       complete(view, %{artifact: "Stale plan"})
 
       assert has_element?(view, "#flash-error")
-      assert has_element?(view, "#run-node", "implement")
+      assert has_element?(view, "#run-station", "implement")
 
-      assert [%{artifact: nil}, %{node: "implement", completed_at: nil}] =
+      assert [%{artifact: nil}, %{station: "implement", completed_at: nil}] =
                Runs.get_run!(run.id).operations
     end
 
@@ -221,20 +224,20 @@ defmodule TaiichiWeb.RunLiveTest do
       refute has_element?(view, "#operations .operation-artifact")
 
       complete(view, %{artifact: "Use a hammer."})
-      assert has_element?(view, "#run-node", "implement")
+      assert has_element?(view, "#run-station", "implement")
       assert has_element?(view, "#operations .operation-artifact", "Use a hammer.")
 
       complete(view, %{artifact: "Hammered it."})
-      assert has_element?(view, "#run-node", "review")
+      assert has_element?(view, "#run-station", "review")
       assert has_element?(view, "#operations .operation-artifact", "Use a hammer.")
       assert has_element?(view, "#operations .operation-artifact", "Hammered it.")
 
-      complete(view, %{outcome: "rejected", artifact: "Tests are missing."})
-      assert has_element?(view, "#run-node", "implement")
+      complete(view, %{disposition: "rejected", artifact: "Tests are missing."})
+      assert has_element?(view, "#run-station", "implement")
       assert has_element?(view, "#operations .operation-artifact", "Tests are missing.")
 
       complete(view, %{artifact: "Added tests."})
-      complete(view, %{outcome: "approved", artifact: ""})
+      complete(view, %{disposition: "approved", artifact: ""})
 
       assert has_element?(view, "#run-status", "completed")
       refute has_element?(view, "#complete-operation-form")
@@ -243,7 +246,7 @@ defmodule TaiichiWeb.RunLiveTest do
       assert run.status == :completed
       assert Runs.whereis(run.id) == nil
 
-      assert Enum.map(run.operations, &{&1.node, &1.outcome}) == [
+      assert Enum.map(run.operations, &{&1.station, &1.disposition}) == [
                {"plan", nil},
                {"implement", nil},
                {"review", "rejected"},
@@ -252,14 +255,14 @@ defmodule TaiichiWeb.RunLiveTest do
                {"done", nil}
              ]
 
-      assert Enum.all?(run.operations, &(&1.completed_at && &1.actor_id == user.id))
+      assert Enum.all?(run.operations, &(&1.completed_at && &1.operator_id == user.id))
 
       assert Enum.map(run.operations, &(&1.artifact && &1.artifact.body)) ==
                ["Use a hammer.", "Hammered it.", "Tests are missing.", "Added tests.", nil, nil]
 
       [_, _, rejected, _, approved, _] = run.operations
-      assert has_element?(view, "#operations-#{rejected.id} .operation-outcome", "rejected")
-      assert has_element?(view, "#operations-#{approved.id} .operation-outcome", "approved")
+      assert has_element?(view, "#operations-#{rejected.id} .operation-disposition", "rejected")
+      assert has_element?(view, "#operations-#{approved.id} .operation-disposition", "approved")
     end
   end
 

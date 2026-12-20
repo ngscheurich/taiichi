@@ -5,7 +5,7 @@ defmodule Taiichi.ProjectsTest do
 
   @definition """
   start: work
-  nodes:
+  stations:
     work:
       next: done
     done: {}

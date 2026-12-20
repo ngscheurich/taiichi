@@ -3,7 +3,7 @@ defmodule Taiichi.Runs.Server do
   The process for one active Run, registered in `Taiichi.Runs.Registry` by Run
   id and supervised by `Taiichi.Runs.Supervisor`.
 
-  A `:gen_statem` whose state is the current Node's name, so each transition
+  A `:gen_statem` whose state is the current Station's name, so each transition
   to a new Operation is a state change. It loads everything from the database in
   `init/1`, so a restart (or a rebuild) needs only the Run id. Every
   transition must be persisted before it is acknowledged.
@@ -32,24 +32,25 @@ defmodule Taiichi.Runs.Server do
 
   @impl true
   def init(run_id) do
-    run = Repo.get!(Run, run_id) |> Repo.preload(:factory_version)
-    {:ok, definition} = Definition.parse(run.factory_version.definition)
+    run = Repo.get!(Run, run_id) |> Repo.preload(:routing_revision)
+    {:ok, definition} = Definition.parse(run.routing_revision.definition)
 
     operation =
       Repo.one!(from v in Operation, where: v.run_id == ^run_id, order_by: [desc: v.id], limit: 1)
 
-    {:ok, operation.node, %{run_id: run_id, definition: definition, operation_id: operation.id}}
+    {:ok, operation.station,
+     %{run_id: run_id, definition: definition, operation_id: operation.id}}
   end
 
   @impl true
-  def handle_event({:call, from}, :current_node, node, _data) do
-    {:keep_state_and_data, [{:reply, from, {:ok, node}}]}
+  def handle_event({:call, from}, :current_station, station, _data) do
+    {:keep_state_and_data, [{:reply, from, {:ok, station}}]}
   end
 
   def handle_event(
         {:call, from},
-        {:complete_operation, _actor_id, operation_id, _params},
-        _node,
+        {:complete_operation, _operator_id, operation_id, _params},
+        _station,
         data
       )
       when operation_id != data.operation_id do
@@ -58,15 +59,15 @@ defmodule Taiichi.Runs.Server do
 
   def handle_event(
         {:call, from},
-        {:complete_operation, actor_id, _operation_id, params},
-        node,
+        {:complete_operation, operator_id, _operation_id, params},
+        station,
         data
       ) do
-    with {:ok, next, outcome} <- next_node(data.definition, node, params),
-         terminal? = Definition.terminal?(data.definition, next),
+    with {:ok, next, disposition} <- next_station(data.definition, station, params),
+         final? = Definition.final?(data.definition, next),
          {:ok, %{next_operation: operation}} <-
-           persist_completion(data, actor_id, params, {outcome, next}, terminal?) do
-      if terminal? do
+           persist_completion(data, operator_id, params, {disposition, next}, final?) do
+      if final? do
         {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
       else
         {:next_state, next, %{data | operation_id: operation.id}, [{:reply, from, {:ok, next}}]}
@@ -76,41 +77,41 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  def handle_event({:call, from}, :abandon, _node, data) do
-    abandon = fn ->
-      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: :abandoned) |> Repo.update()
+  def handle_event({:call, from}, :scrap, _station, data) do
+    scrap = fn ->
+      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: :scrapped) |> Repo.update()
     end
 
-    case persist(abandon) do
+    case persist(scrap) do
       {:ok, run} -> {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
       {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
     end
   end
 
-  # A Node with several successors needs a known Outcome; a rejection also
+  # A Station with several successors needs a known Disposition; a rejection also
   # needs an Artifact.
-  defp next_node(definition, node, params) do
-    case definition.nodes[node].next do
+  defp next_station(definition, station, params) do
+    case definition.stations[station].next do
       next when is_binary(next) -> {:ok, next, nil}
-      next -> pick_outcome(next, params)
+      next -> pick_disposition(next, params)
     end
   end
 
-  defp pick_outcome(next, params) do
-    outcome = params["outcome"]
+  defp pick_disposition(next, params) do
+    disposition = params["disposition"]
 
     cond do
-      blank?(outcome) ->
-        {:error, :outcome_required}
+      blank?(disposition) ->
+        {:error, :disposition_required}
 
-      not Map.has_key?(next, outcome) ->
-        {:error, :unknown_outcome}
+      not Map.has_key?(next, disposition) ->
+        {:error, :unknown_disposition}
 
-      Definition.rejection?(outcome) and blank?(params["artifact"]) ->
+      Definition.rejection?(disposition) and blank?(params["artifact"]) ->
         {:error, :artifact_required}
 
       true ->
-        {:ok, next[outcome], outcome}
+        {:ok, next[disposition], disposition}
     end
   end
 
@@ -133,11 +134,11 @@ defmodule Taiichi.Runs.Server do
       {:error, :persistence_failed}
   end
 
-  # Completes the open Operation, stores its Artifact and opens a Operation on `next`.
-  # A Terminal Node's Operation is completed on arrival and completes the Run.
-  defp persist_completion(data, actor_id, params, {outcome, next}, terminal?) do
+  # Completes the open Operation, stores its Artifact and opens an Operation on `next`.
+  # A Final Station's Operation is completed on arrival and completes the Run.
+  defp persist_completion(data, operator_id, params, {disposition, next}, final?) do
     now = DateTime.utc_now(:second)
-    completed = [completed_at: now, actor_id: actor_id, outcome: outcome]
+    completed = [completed_at: now, operator_id: operator_id, disposition: disposition]
 
     Multi.new()
     |> Multi.update_all(:operation, from(v in Operation, where: v.id == ^data.operation_id),
@@ -146,12 +147,12 @@ defmodule Taiichi.Runs.Server do
     |> insert_artifact(data.operation_id, params["artifact"])
     |> Multi.insert(:next_operation, %Operation{
       run_id: data.run_id,
-      node: next,
-      completed_at: if(terminal?, do: now),
-      actor_id: if(terminal?, do: actor_id)
+      station: next,
+      completed_at: if(final?, do: now),
+      operator_id: if(final?, do: operator_id)
     })
     |> then(fn multi ->
-      if terminal? do
+      if final? do
         Multi.update_all(multi, :run, from(r in Run, where: r.id == ^data.run_id),
           set: [status: :completed, updated_at: now]
         )

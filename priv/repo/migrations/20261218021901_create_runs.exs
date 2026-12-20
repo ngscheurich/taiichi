@@ -4,7 +4,7 @@ defmodule Taiichi.Repo.Migrations.CreateRuns do
   def change do
     create table(:runs) do
       add :project_id, references(:projects, on_delete: :restrict), null: false
-      add :factory_version_id, references(:factory_versions, on_delete: :restrict), null: false
+      add :routing_revision_id, references(:routing_revisions, on_delete: :restrict), null: false
       add :task_path, :string, null: false
       add :status, :string, null: false, default: "active"
 
@@ -16,9 +16,9 @@ defmodule Taiichi.Repo.Migrations.CreateRuns do
 
     create table(:operations) do
       add :run_id, references(:runs, on_delete: :delete_all), null: false
-      add :node, :string, null: false
-      add :outcome, :string
-      add :actor_id, references(:users, on_delete: :nilify_all)
+      add :station, :string, null: false
+      add :disposition, :string
+      add :operator_id, references(:users, on_delete: :nilify_all)
       add :completed_at, :utc_datetime
 
       timestamps(type: :utc_datetime, updated_at: false)
