@@ -2,7 +2,7 @@ defmodule Taiichi.Reviews.Provider do
   @moduledoc """
   Behaviour for the Review dimension: how a review of an Operation on a Station with
   several successors arrives, for the open Operation `operation_id`, from the scope's user. `params` carry `"disposition"` and `"artifact"`
-  (Markdown); a rejection needs an Artifact.
+  (Markdown); a Rework Disposition needs an Artifact.
   """
 
   alias Taiichi.Accounts.Scope

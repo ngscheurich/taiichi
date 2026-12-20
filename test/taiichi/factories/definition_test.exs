@@ -20,6 +20,7 @@ defmodule Taiichi.Factories.DefinitionTest do
       next:
         approved: done
         rejected: implement
+      rework: [rejected]
 
     done:
       description: The change is finished
@@ -33,14 +34,20 @@ defmodule Taiichi.Factories.DefinitionTest do
     assert definition.stations == %{
              "plan" => %{
                description: "Put together an implementation approach",
-               next: "implement"
+               next: "implement",
+               rework: []
              },
-             "implement" => %{description: "Write the code and tests", next: "review"},
+             "implement" => %{
+               description: "Write the code and tests",
+               next: "review",
+               rework: []
+             },
              "review" => %{
                description: "Review the changes locally",
-               next: %{"approved" => "done", "rejected" => "implement"}
+               next: %{"approved" => "done", "rejected" => "implement"},
+               rework: ["rejected"]
              },
-             "done" => %{description: "The change is finished", next: nil}
+             "done" => %{description: "The change is finished", next: nil, rework: []}
            }
   end
 
@@ -87,6 +94,7 @@ defmodule Taiichi.Factories.DefinitionTest do
         next:
           approved: dne
           rejected: plan
+        rework: [rejected]
     """
 
     assert {:error, errors} = Definition.parse(yaml)
@@ -150,7 +158,7 @@ defmodule Taiichi.Factories.DefinitionTest do
     assert {:error, ["start: no Final Station is reachable"]} = Definition.parse(yaml)
   end
 
-  test "accepts a rejection loop when a Final Station is reachable" do
+  test "accepts a Rework loop when a Final Station is reachable" do
     yaml = """
     start: implement
     stations:
@@ -160,9 +168,83 @@ defmodule Taiichi.Factories.DefinitionTest do
         next:
           approved: done
           rejected: implement
+        rework: [rejected]
       done:
     """
 
     assert {:ok, _definition} = Definition.parse(yaml)
+  end
+
+  describe "rework" do
+    test "rework?/3 is true only for a Station's listed Rework Dispositions" do
+      yaml = """
+      start: review
+      stations:
+        review:
+          next:
+            approved: done
+            rejected: review
+            sent_back: review
+          rework: [sent_back]
+        done:
+      """
+
+      assert {:ok, definition} = Definition.parse(yaml)
+      assert Definition.rework?(definition, "review", "sent_back")
+      refute Definition.rework?(definition, "review", "rejected")
+      refute Definition.rework?(definition, "review", "approved")
+      refute Definition.rework?(definition, "done", nil)
+    end
+
+    test "rejects a rework entry that is not one of the Station's Dispositions" do
+      yaml = """
+      start: review
+      stations:
+        review:
+          next:
+            approved: done
+            rejected: review
+          rework: [rejected, nope]
+        done:
+      """
+
+      assert {:error, [~s(stations.review.rework: unknown disposition "nope")]} =
+               Definition.parse(yaml)
+    end
+
+    test "rejects rework that is not a list of Disposition names" do
+      yaml = """
+      start: review
+      stations:
+        review:
+          next:
+            approved: done
+            rejected: review
+          rework: rejected
+        done:
+      """
+
+      assert {:error, ["stations.review.rework: must be a list of disposition names"]} =
+               Definition.parse(yaml)
+    end
+
+    test "rejects rework on a Station without a Disposition map" do
+      yaml = """
+      start: a
+      stations:
+        a:
+          next: done
+          rework: [rejected]
+        done:
+          rework: []
+      """
+
+      assert {:error, errors} = Definition.parse(yaml)
+
+      assert errors == [
+               "stations.a.rework: needs a map of dispositions in next",
+               "stations.done.rework: needs a map of dispositions in next"
+             ]
+    end
   end
 end

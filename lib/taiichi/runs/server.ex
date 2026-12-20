@@ -88,16 +88,16 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  # A Station with several successors needs a known Disposition; a rejection also
-  # needs an Artifact.
+  # A Station with several successors needs a known Disposition; a Rework
+  # Disposition also needs an Artifact.
   defp next_station(definition, station, params) do
     case definition.stations[station].next do
       next when is_binary(next) -> {:ok, next, nil}
-      next -> pick_disposition(next, params)
+      next -> pick_disposition(definition, station, next, params)
     end
   end
 
-  defp pick_disposition(next, params) do
+  defp pick_disposition(definition, station, next, params) do
     disposition = params["disposition"]
 
     cond do
@@ -107,7 +107,7 @@ defmodule Taiichi.Runs.Server do
       not Map.has_key?(next, disposition) ->
         {:error, :unknown_disposition}
 
-      Definition.rejection?(disposition) and blank?(params["artifact"]) ->
+      Definition.rework?(definition, station, disposition) and blank?(params["artifact"]) ->
         {:error, :artifact_required}
 
       true ->

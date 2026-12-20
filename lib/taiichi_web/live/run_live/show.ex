@@ -76,8 +76,8 @@ defmodule TaiichiWeb.RunLive.Show do
             field={@form[:artifact]}
             type="textarea"
             label={
-              if Enum.any?(@current.dispositions, &Definition.rejection?/1),
-                do: "Artifact (Markdown, required to reject)",
+              if @current.rework != [],
+                do: "Artifact (Markdown, required for rework)",
                 else: "Artifact (Markdown, optional)"
             }
             rows="8"
@@ -104,7 +104,7 @@ defmodule TaiichiWeb.RunLive.Show do
                   :if={operation.disposition}
                   class={[
                     "operation-disposition badge badge-sm ml-2 font-mono",
-                    if(Definition.rejection?(operation.disposition),
+                    if(Definition.rework?(@definition, operation.station, operation.disposition),
                       do: "badge-error",
                       else: "badge-success"
                     )
@@ -230,12 +230,12 @@ defmodule TaiichiWeb.RunLive.Show do
 
   defp error_message(:disposition_required), do: "Pick a Disposition."
   defp error_message(:unknown_disposition), do: "Pick one of this Station's Dispositions."
-  defp error_message(:artifact_required), do: "A rejection needs an Artifact."
+  defp error_message(:artifact_required), do: "Rework needs an Artifact saying why."
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
   defp assign_run(socket, run) do
     socket
-    |> assign(run: run, current: Runs.current_step(run))
+    |> assign(run: run, current: Runs.current_step(run), definition: Runs.definition(run))
     |> assign(:form, to_form(%{"artifact" => "", "disposition" => nil}, as: :operation))
     |> stream(:operations, run.operations, reset: true)
   end

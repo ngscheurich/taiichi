@@ -4,7 +4,7 @@ Phase 1 is prototyping. These decisions are a starting point, not a contract; ch
 
 ## Goal
 
-A human takes a **Task** through this **Factory** in the UI, including at least one rejection loop, and every transition is persisted:
+A human takes a **Task** through this **Factory** in the UI, including at least one **Rework** loop, and every transition is persisted:
 
 ```yaml
 start: plan
@@ -23,6 +23,7 @@ stations:
     next:
       approved: done
       rejected: implement
+    rework: [rejected]
 
   done:
     description: The change is finished
@@ -42,13 +43,14 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 - One parser turns YAML into a validated definition or a list of path-addressed errors (`stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
 - Validation rejects a missing `start`, unknown `next` targets, unreachable **Stations**, and **Factories** with no reachable **Final Station**.
 - `next` may be a single **Station** name or a map of **Disposition** to **Station**; a one-entry map is allowed.
+- A **Station** with a **Disposition** map may list its **Rework** **Dispositions** under `rework`; each must be a key of its `next` map.
 
 ## Runs
 
 - A **Task** may have several concurrent **Runs**. Each **Run** has one **Task** and one **Routing Revision**.
 - A **Run** ends completed (reached a **Final Station**) or scrapped (by a human). A failed status arrives with agents.
 - Completing an **Operation** on a **Station** with several successors requires a **Disposition**.
-- **Artifacts** are Markdown text in Phase 1, stored only in the database. Later **Operations** in the same **Run** can see earlier **Artifacts**. A rejection requires one.
+- **Artifacts** are Markdown text in Phase 1, stored only in the database. Later **Operations** in the same **Run** can see earlier **Artifacts**. Choosing a **Rework** **Disposition** requires one.
 
 ## Engine
 

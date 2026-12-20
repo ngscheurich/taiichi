@@ -13,10 +13,10 @@ defmodule Taiichi.Factories.Definition do
   @type next :: nil | String.t() | %{String.t() => String.t()}
   @type t :: %__MODULE__{
           start: String.t(),
-          stations: %{String.t() => %{description: String.t() | nil, next: next}}
+          stations: %{
+            String.t() => %{description: String.t() | nil, next: next, rework: [String.t()]}
+          }
         }
-
-  @rejection "rejected"
 
   @doc "The Dispositions of `station`, sorted; `[]` unless it has several successors."
   @spec dispositions(t(), String.t()) :: [String.t()]
@@ -31,9 +31,10 @@ defmodule Taiichi.Factories.Definition do
   @spec final?(t(), String.t()) :: boolean()
   def final?(%__MODULE__{stations: stations}, station), do: stations[station].next == nil
 
-  @doc "Whether `disposition` is the rejection Disposition, which requires an Artifact."
-  @spec rejection?(String.t() | nil) :: boolean()
-  def rejection?(disposition), do: disposition == @rejection
+  @doc "Whether `disposition` is one of `station`'s Rework Dispositions, which require an Artifact."
+  @spec rework?(t(), String.t(), String.t() | nil) :: boolean()
+  def rework?(%__MODULE__{stations: stations}, station, disposition),
+    do: disposition in stations[station].rework
 
   @spec parse(String.t()) :: {:ok, t()} | {:error, [String.t()]}
   def parse(yaml) when is_binary(yaml) do
@@ -85,7 +86,7 @@ defmodule Taiichi.Factories.Definition do
   defp parse_stations(nil), do: {:error, ["stations: is required"]}
   defp parse_stations(_), do: {:error, ["stations: must be a non-empty mapping of station names"]}
 
-  defp parse_station(_name, nil), do: {:ok, %{description: nil, next: nil}}
+  defp parse_station(_name, nil), do: {:ok, %{description: nil, next: nil, rework: []}}
 
   defp parse_station(name, station) when is_map(station) do
     description = station["description"]
@@ -98,12 +99,34 @@ defmodule Taiichi.Factories.Definition do
         {:error,
          "stations.#{name}.next: must be a station name or a map of disposition to station name"}
 
+      error = rework_error(station["rework"], station["next"]) ->
+        {:error, "stations.#{name}.rework: #{error}"}
+
       true ->
-        {:ok, %{description: description, next: station["next"]}}
+        {:ok, %{description: description, next: station["next"], rework: station["rework"] || []}}
     end
   end
 
   defp parse_station(name, _), do: {:error, "stations.#{name}: must be a mapping"}
+
+  # `rework` lists which of the Station's Dispositions are Rework.
+  defp rework_error(nil, _next), do: nil
+
+  defp rework_error(_rework, next) when not is_map(next),
+    do: "needs a map of dispositions in next"
+
+  defp rework_error(rework, next) when is_list(rework) do
+    if Enum.all?(rework, &is_binary/1) do
+      case Enum.find(rework, &(not Map.has_key?(next, &1))) do
+        nil -> nil
+        unknown -> ~s(unknown disposition "#{unknown}")
+      end
+    else
+      "must be a list of disposition names"
+    end
+  end
+
+  defp rework_error(_rework, _next), do: "must be a list of disposition names"
 
   defp valid_next?(next) when is_nil(next) or is_binary(next), do: true
 

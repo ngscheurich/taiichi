@@ -156,6 +156,7 @@ defmodule TaiichiWeb.RunLiveTest do
         next:
           approved: done
           rejected: implement
+        rework: [rejected]
 
       done:
         description: The change is finished
@@ -167,7 +168,7 @@ defmodule TaiichiWeb.RunLiveTest do
       %{run: run}
     end
 
-    test "a review needs a Disposition, and a rejection needs an Artifact", %{
+    test "a review needs a Disposition, and Rework needs an Artifact", %{
       conn: conn,
       run: run
     } do
@@ -215,7 +216,7 @@ defmodule TaiichiWeb.RunLiveTest do
                Runs.get_run!(run.id).operations
     end
 
-    test "is taken from plan to done through a rejection loop", %{
+    test "is taken from plan to done through a Rework loop", %{
       conn: conn,
       run: run,
       user: user

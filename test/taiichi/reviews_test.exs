@@ -10,6 +10,7 @@ defmodule Taiichi.ReviewsTest do
       next:
         approved: done
         rejected: review
+      rework: [rejected]
     done: {}
   """
 

@@ -129,7 +129,7 @@ defmodule Taiichi.Runs do
   `{:error, :stale_operation}` when `operation_id` is no longer the open Operation.
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"disposition"`, which a Station with several successors requires
-  (`:disposition_required`, `:unknown_disposition`); the rejection Disposition also
+  (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also
   requires an Artifact (`:artifact_required`). Returns `{:ok, next_station}`;
   reaching a Final Station completes the Run and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
@@ -149,19 +149,27 @@ defmodule Taiichi.Runs do
 
   @doc """
   The current step of a Run loaded by `get_run!/1`: its open (latest) Operation's
-  id and Station, with that Station's description and its Dispositions (sorted; `[]`
-  unless it has several successors).
+  id and Station, with that Station's description, its Dispositions (sorted; `[]`
+  unless it has several successors) and which of them are Rework.
   """
-  def current_step(%Run{operations: operations, routing_revision: revision}) do
+  def current_step(%Run{operations: operations} = run) do
     operation = List.last(operations)
-    {:ok, definition} = Definition.parse(revision.definition)
+    definition = definition(run)
+    station = definition.stations[operation.station]
 
     %{
       operation_id: operation.id,
       station: operation.station,
-      description: definition.stations[operation.station].description,
-      dispositions: Definition.dispositions(definition, operation.station)
+      description: station.description,
+      dispositions: Definition.dispositions(definition, operation.station),
+      rework: station.rework
     }
+  end
+
+  @doc "The parsed definition of a Run's Routing Revision, which must be preloaded."
+  def definition(%Run{routing_revision: revision}) do
+    {:ok, definition} = Definition.parse(revision.definition)
+    definition
   end
 
   @doc "The Station of the Run's latest Operation, for a Run loaded by `get_run!/1` or `list_runs/2`."

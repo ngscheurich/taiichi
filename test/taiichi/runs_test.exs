@@ -90,7 +90,8 @@ defmodule Taiichi.RunsTest do
              operation_id: operation.id,
              station: "plan",
              description: "Put together an approach",
-             dispositions: []
+             dispositions: [],
+             rework: []
            }
   end
 
@@ -183,6 +184,7 @@ defmodule Taiichi.RunsTest do
         next:
           approved: done
           rejected: review
+        rework: [rejected]
       done: {}
     """
 
@@ -204,7 +206,7 @@ defmodule Taiichi.RunsTest do
       assert [%Operation{completed_at: nil}] = Runs.get_run!(run.id).operations
     end
 
-    test "requires an Artifact to reject", %{run: run, scope: scope} do
+    test "requires an Artifact for Rework", %{run: run, scope: scope} do
       assert complete_open_operation(scope, run.id, %{
                "disposition" => "rejected",
                "artifact" => " "
@@ -214,7 +216,7 @@ defmodule Taiichi.RunsTest do
       assert [%Operation{completed_at: nil}] = Runs.get_run!(run.id).operations
     end
 
-    test "a rejection records the Disposition and opens a new Operation on the target Station", %{
+    test "Rework records the Disposition and opens a new Operation on the target Station", %{
       run: run,
       scope: scope
     } do
@@ -235,6 +237,32 @@ defmodule Taiichi.RunsTest do
       assert [_, %Operation{disposition: "approved", artifact: nil}, _] =
                Runs.get_run!(run.id).operations
     end
+  end
+
+  test "only the Dispositions listed as rework require an Artifact", %{
+    project: project
+  } do
+    definition = """
+    start: review
+    stations:
+      review:
+        next:
+          rejected: review
+          sent_back: review
+          approved: done
+        rework: [sent_back]
+      done: {}
+    """
+
+    {:ok, factory} = Factories.create_factory(%{name: "Explicit", definition: definition})
+    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    scope = Taiichi.AccountsFixtures.user_scope_fixture()
+
+    assert complete_open_operation(scope, run.id, %{"disposition" => "sent_back"}) ==
+             {:error, :artifact_required}
+
+    assert {:ok, "review"} =
+             complete_open_operation(scope, run.id, %{"disposition" => "rejected"})
   end
 
   test "scrap_run/1 persists the scrapped status and stops the Run's process", %{

@@ -22,6 +22,7 @@ defmodule TaiichiWeb.FactoryLiveTest do
       next:
         approved: done
         rejected: implement
+      rework: [rejected]
 
     done:
       description: The change is finished
