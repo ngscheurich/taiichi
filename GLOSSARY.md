@@ -36,7 +36,7 @@ _Avoid_: Terminal Node, end state, final state
 
 **Run**:
 One pass of exactly one **Task** through one **Factory Version**. A **Task** may have several **Runs**, including concurrent ones through different **Factories**. A **Run** ends completed or scrapped.
-_Avoid_: Execution, job, instance, work order
+_Avoid_: Execution, job, instance, work order, process
 
 **Scrapped**:
 The end of a **Run** that an **Operator** gave up on before it reached a **Final Station**.
