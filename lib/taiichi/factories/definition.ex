@@ -84,8 +84,8 @@ defmodule Taiichi.Factories.Definition do
   def agent(%__MODULE__{stations: stations}, station), do: stations[station].agent
 
   @doc "Whether a person performs `station`, which is no Final Station."
-  @spec person_run?(t(), String.t()) :: boolean()
-  def person_run?(definition, station),
+  @spec performed_by_person?(t(), String.t()) :: boolean()
+  def performed_by_person?(definition, station),
     do: agent(definition, station) == nil and not final?(definition, station)
 
   @doc "Whether an Agent's work at `station` waits for an Inspection."

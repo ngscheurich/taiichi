@@ -196,7 +196,7 @@ defmodule Taiichi.Runs do
 
   @doc false
   def notify_arrival(run_id, definition, station) do
-    if Definition.person_run?(definition, station),
+    if Definition.performed_by_person?(definition, station),
       do: Notifications.notify(run_id, station, :arrived),
       else: :ok
   end

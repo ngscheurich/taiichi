@@ -760,7 +760,7 @@ defmodule TaiichiWeb.RunLive.Show do
         do: socket.assigns.note_form,
         else: to_form(%{"note" => ""}, as: :retry)
 
-    shown = socket.assigns
+    previous = socket.assigns
 
     socket
     |> assign(
@@ -773,7 +773,7 @@ defmodule TaiichiWeb.RunLive.Show do
       rework_ids: Runs.rework_operation_ids(run)
     )
     |> stream(:operations, run.operations, reset: true)
-    |> load_inspection(shown, current)
+    |> load_inspection(previous, current)
     |> follow_activity()
   end
 
@@ -790,9 +790,9 @@ defmodule TaiichiWeb.RunLive.Show do
   defp load_inspection(socket, %{current: %{inspection: %{id: id}}}, %{inspection: %{id: id}}),
     do: socket
 
-  defp load_inspection(socket, _shown, %{inspection: nil}), do: assign(socket, :diff, nil)
+  defp load_inspection(socket, _previous, %{inspection: nil}), do: assign(socket, :diff, nil)
 
-  defp load_inspection(socket, _shown, %{inspection: inspection}) do
+  defp load_inspection(socket, _previous, %{inspection: inspection}) do
     socket
     |> assign(
       edit_form: to_form(%{"artifact" => inspection.draft}, as: :edit),
