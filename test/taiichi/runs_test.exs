@@ -131,6 +131,7 @@ defmodule Taiichi.RunsTest do
              artifact_required: false,
              rework: [],
              session_id: nil,
+             draft: nil,
              andon: nil,
              inspection: nil
            }

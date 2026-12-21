@@ -155,6 +155,33 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     Taiichi.Repo.query!("DROP TRIGGER refuse")
   end
 
+  defp submit(request, markdown),
+    do: :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(markdown)
+
+  test "shows the draft that was submitted, for a person to go on from", context do
+    %{view: view, run: run, request: request} = context
+    submit(request, "Half <b>a plan</b>")
+    stop_with_session(context)
+
+    assert has_element?(view, "#andon-draft", "Half <b>a plan</b>")
+    assert has_element?(view, "#complete-operation-form textarea", "Half <b>a plan</b>")
+
+    # The next Andon has the next draft, unless the person has written something.
+    view |> form("#retry-form") |> render_submit()
+    assert_receive {:agent_started, agent, request}
+    submit(request, "Most of a plan")
+    FakeInference.finish(agent, {:shutdown, :boom})
+    assert has_element?(view, "#complete-operation-form textarea", "Most of a plan")
+
+    view |> form("#complete-operation-form", operation: %{artifact: "Mine"}) |> render_change()
+    click(view, "#retry-fresh")
+    assert_receive {:agent_started, agent, _request}
+    FakeInference.finish(agent, {:shutdown, :boom})
+    refute has_element?(view, "#andon-draft")
+    view |> form("#complete-operation-form") |> render_submit()
+    assert hd(Runs.get_run!(run.id).operations).artifact.body == "Mine"
+  end
+
   test "scraps the stopped Run", context do
     %{view: view} = context
     stop_with_session(context)

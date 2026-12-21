@@ -409,7 +409,7 @@ defmodule Taiichi.Runs do
   id and Station, with that Station's Agent (nil when a person performs it) and description, its Dispositions (sorted; `[]`
   unless it has several successors), whether the Station always requires an
   Artifact, which of its Dispositions are Rework, its Agent's session (nil when
-  there is none to resume), the Andon that stops the Run and the Inspection that it
+  there is none to resume) and the draft it last submitted, the Andon that stops the Run and the Inspection that it
   waits for (each nil when there is none; never both).
   """
   def current_step(%Run{operations: operations} = run) do
@@ -427,6 +427,7 @@ defmodule Taiichi.Runs do
       artifact_required: Definition.artifact_required?(definition, operation.station),
       rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1)),
       session_id: operation.session_id,
+      draft: operation.draft,
       andon: if(run.status == :active, do: Operation.open_andon(operation)),
       inspection: if(run.status == :active, do: Operation.waiting_inspection(operation))
     }

@@ -536,6 +536,16 @@ defmodule TaiichiWeb.RunLive.Show do
         >{@current.andon.cause}</pre>
       </div>
 
+      <div :if={@current.draft} class="mt-6">
+        <h3 class="text-sm font-semibold">Draft Artifact</h3>
+        <pre
+          id="andon-draft"
+          tabindex="0"
+          class="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-base-200 p-3 font-mono text-xs"
+          phx-no-format
+        >{@current.draft}</pre>
+      </div>
+
       <div class="mt-6">
         <h3 class="text-sm font-semibold">Retry the Agent</h3>
         <.form
@@ -572,7 +582,8 @@ defmodule TaiichiWeb.RunLive.Show do
             Retry fresh
           </button>
           <span class="ml-2 text-xs opacity-70">
-            Starts a new session in the same worktree. An Artifact it had submitted is discarded.
+            Starts a new session in the same worktree.
+            <span :if={@current.draft}>The draft is discarded.</span>
           </span>
         </div>
       </div>
@@ -727,11 +738,15 @@ defmodule TaiichiWeb.RunLive.Show do
     run = Runs.get_run!(socket.assigns.run.id)
     current = Runs.current_step(run)
 
+    # Whoever takes over from a stopped Agent goes on from its draft.
+    prefill = (current.andon && current.draft) || ""
+
     # What was typed for one Operation is not meant for the next.
     form =
-      if socket.assigns[:current][:operation_id] == current.operation_id,
-        do: socket.assigns.form,
-        else: to_form(%{"artifact" => "", "disposition" => nil}, as: :operation)
+      if socket.assigns[:current][:operation_id] == current.operation_id and
+           (prefill == socket.assigns.prefill or typed?(socket)),
+         do: socket.assigns.form,
+         else: to_form(%{"artifact" => prefill, "disposition" => nil}, as: :operation)
 
     # Likewise for a note and the next Andon.
     note_form =
@@ -747,12 +762,20 @@ defmodule TaiichiWeb.RunLive.Show do
       agent_running?: agent_running?,
       current: current,
       form: form,
+      prefill: prefill,
       note_form: note_form,
       rework_ids: Runs.rework_operation_ids(run)
     )
     |> stream(:operations, run.operations, reset: true)
     |> load_inspection(shown, current)
     |> follow_activity()
+  end
+
+  # Whether the person changed the Artifact in the form. Browsers may send line breaks
+  # as CRLF.
+  defp typed?(%{assigns: %{form: form, prefill: prefill}}) do
+    lines = &String.replace(&1 || "", "\r\n", "\n")
+    lines.(form[:artifact].value) != lines.(prefill)
   end
 
   # Prepares the page for an Inspection it does not show yet. The diff is computed
