@@ -319,7 +319,8 @@ defmodule Taiichi.Runs do
   Station whose `artifact` is `required` (`:station_artifact_required`). Everything
   in the Run's worktree is committed first; when git cannot, returns
   `{:error, {:git, output}}` and the Operation stays open. So it does with
-  `{:error, {:off_branch, branch, commit}}` when the worktree is not on the Run's branch. Returns `{:ok, next_station}`;
+  `{:error, {:off_branch, branch, commit}}` when the worktree is not on the Run's branch,
+  and with `{:error, :commit_stopped}` when someone scrapped the Run meanwhile. Returns `{:ok, next_station}`;
   reaching a Final Station, or completing one that is also `start`, completes the Run, removes its worktree and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """
@@ -347,12 +348,13 @@ defmodule Taiichi.Runs do
 
   @doc """
   What changed in the Run's worktree since its latest Operation began, for a Run
-  loaded by `get_run!/1`, as `Taiichi.Runs.Worktree.diff/2` returns it. It runs git
+  loaded by `get_run!/1`, as `Taiichi.Runs.Worktree.diff/2` returns it, or
+  `{:error, :no_base_commit}` when Taiichi does not know where that was. It runs git
   in the calling process, which can take a while in a large repository.
   """
   def diff(%Run{worktree_path: path, operations: operations}) do
     case List.last(operations).base_commit do
-      nil -> {:error, {:git, "Taiichi has no record of the commit this Operation began at."}}
+      nil -> {:error, :no_base_commit}
       commit -> Worktree.diff(path, commit)
     end
   end

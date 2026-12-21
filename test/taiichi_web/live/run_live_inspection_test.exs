@@ -103,6 +103,16 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     assert has_element?(view, "#inspection-diff-empty")
   end
 
+  test "says why there is no diff, and approves all the same", context do
+    %{view: view} = context
+    Taiichi.Repo.update_all(Taiichi.Runs.Operation, set: [base_commit: nil])
+    finish(context)
+    assert has_element?(view, "#inspection-diff-error", "no record of the commit")
+
+    click(view, "#approve")
+    assert has_element?(view, "#run-station", "check")
+  end
+
   test "approves the Agent's Artifact", context do
     %{view: view, run: run, user: user} = context
     finish(context)

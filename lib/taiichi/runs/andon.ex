@@ -63,15 +63,16 @@ defmodule Taiichi.Runs.Andon do
   defp describe({:agent_error, message}, _provider),
     do: with_detail("The Agent reported an error.", message)
 
-  defp describe({:git, output}, _provider),
-    do: with_detail("The Agent finished, but its worktree could not be committed.", output)
+  defp describe({:git, output}, _provider), do: not_committed(output)
 
-  defp describe({:off_branch, branch, commit}, _provider) do
-    with_detail(
-      "The Agent finished, but its worktree could not be committed.",
-      Worktree.describe_off_branch(branch, commit)
-    )
-  end
+  defp describe(:commit_stopped, _provider),
+    do: not_committed("The commit was stopped, to scrap the Run.")
+
+  defp describe({:commit_crashed, reason}, _provider),
+    do: not_committed("Committing crashed: #{term(reason)}")
+
+  defp describe({:off_branch, branch, commit}, _provider),
+    do: not_committed(Worktree.describe_off_branch(branch, commit))
 
   defp describe({:raised, exception}, _provider),
     do: with_detail("The Agent could not start.", exception)
@@ -85,6 +86,9 @@ defmodule Taiichi.Runs.Andon do
 
   defp describe(reason, _provider),
     do: with_detail("The Agent finished, but its Operation could not be completed.", term(reason))
+
+  defp not_committed(detail),
+    do: with_detail("The Agent finished, but its worktree could not be committed.", detail)
 
   defp describe_exit({:shutdown, reason}, provider), do: provider.describe_failure(reason)
   defp describe_exit(reason, _provider), do: "The Agent's process crashed: #{term(reason)}"

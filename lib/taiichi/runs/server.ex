@@ -123,8 +123,10 @@ defmodule Taiichi.Runs.Server do
   # Scrapping goes on as if the commit had failed.
   def handle_event({:call, from}, :scrap, {:completing, station}, data) do
     cancel_commit(data.completion)
-    reason = {:git, "The commit was stopped, to scrap the Run."}
-    {:next_state, station, data, actions} = fail(data, station, data.completion.by, reason)
+
+    {:next_state, station, data, actions} =
+      fail(data, station, data.completion.by, :commit_stopped)
+
     {:next_state, station, data, actions ++ [{:next_event, {:call, from}, :scrap}]}
   end
 
@@ -148,7 +150,7 @@ defmodule Taiichi.Runs.Server do
         {:completing, station},
         %{completion: %{commit: %{ref: ref}} = completion} = data
       ) do
-    fail(data, station, completion.by, {:git, "Committing crashed: #{inspect(reason)}"})
+    fail(data, station, completion.by, {:commit_crashed, reason})
   end
 
   def handle_event(:info, _message, {:completing, _station}, _data), do: :keep_state_and_data

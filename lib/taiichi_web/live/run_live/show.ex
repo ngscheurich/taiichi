@@ -371,7 +371,7 @@ defmodule TaiichiWeb.RunLive.Show do
   def handle_async(:diff, {:ok, diff}, socket), do: {:noreply, assign(socket, :diff, diff)}
 
   def handle_async(:diff, {:exit, _reason}, socket),
-    do: {:noreply, assign(socket, :diff, {:error, {:git, "Reload the page to try again."}})}
+    do: {:noreply, assign(socket, :diff, {:error, :diff_crashed})}
 
   # What a person approves is the worktree as this page shows it to them.
   defp approve(socket, inspection_id, decision) do
@@ -722,6 +722,13 @@ defmodule TaiichiWeb.RunLive.Show do
     do: Worktree.describe_off_branch(branch, commit)
 
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
+
+  defp error_message(:commit_stopped),
+    do: "Could not commit the worktree: The commit was stopped, to scrap the Run."
+
+  defp error_message({:commit_crashed, reason}),
+    do: "Could not commit the worktree: Committing crashed: #{inspect(reason)}"
+
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
   # Loads the Run and shows it, whatever changed. `agent_running?/1` comes first:

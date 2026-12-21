@@ -13,7 +13,10 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
     required: true,
     doc: "as `Runs.current_operation/1` returns it, with an Inspection"
 
-  attr :diff, :any, required: true, doc: "nil while loading, else as `Runs.diff/1` returns it"
+  attr :diff, :any,
+    required: true,
+    doc: "nil while loading, `{:error, :diff_crashed}`, or as `Runs.diff/1` returns it"
+
   attr :edit_form, :any, required: true
   attr :feedback_form, :any, required: true
   attr :worktree_path, :string, required: true
@@ -159,14 +162,16 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
     """
   end
 
-  defp diff(%{diff: {:error, {:git, _output}}} = assigns) do
+  defp diff(%{diff: {:error, reason}} = assigns) do
+    assigns = assign(assigns, :detail, describe_diff_error(reason))
+
     ~H"""
     <div id="inspection-diff-error" role="alert" class="mt-2 text-sm">
       <p class="text-error">Could not compute the diff.</p>
       <pre
         class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-base-200 p-3 font-mono text-xs"
         phx-no-format
-      >{elem(elem(@diff, 1), 1)}</pre>
+      >{@detail}</pre>
     </div>
     """
   end
@@ -193,6 +198,13 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
     >{@text}</pre>
     """
   end
+
+  defp describe_diff_error({:git, output}), do: output
+
+  defp describe_diff_error(:no_base_commit),
+    do: "Taiichi has no record of the commit this Operation began at."
+
+  defp describe_diff_error(:diff_crashed), do: "Reload the page to try again."
 
   attr :inspections, :list, required: true
 
