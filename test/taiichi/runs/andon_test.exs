@@ -156,6 +156,29 @@ defmodule Taiichi.Runs.AndonTest do
     assert andon(run).cause =~ "git switch taiichi/run-#{run.id}"
   end
 
+  test "an Operation's cost adds up its sessions, each of which reports all of its own",
+       context do
+    run = start(context)
+    cost = fn -> hd(Runs.get_run!(run.id).operations).cost_usd end
+    report = &{:result, %{error?: true, cost_usd: &1, message: "Overloaded"}}
+
+    for {reported, how, total} <- [
+          {0.25, :resume, 0.25},
+          {0.5, :fresh, 0.5},
+          {0.125, :fresh, 0.625},
+          {nil, :fresh, 0.625},
+          {1.0, :fresh, 1.625}
+        ] do
+      assert_receive {:agent_started, agent, _request}
+      FakeInference.emit(agent, {:session, "a session"})
+      FakeInference.emit(agent, report.(reported))
+      FakeInference.finish(agent)
+      assert cost.() == total
+      :ok = Runs.retry_agent(run.id, andon(run).id, how)
+      assert cost.() == total
+    end
+  end
+
   test "an Andon that cannot be stored is tried again, and nobody passes it by", context do
     run = start(context)
     assert_receive {:agent_started, agent, _request}

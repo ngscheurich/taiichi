@@ -14,8 +14,8 @@ defmodule Taiichi.Runs.Operation do
   Operation with the first but not the second had an Agent at work when Taiichi
   last wrote it. With both, it has either an open Andon or a waiting Inspection.
   `base_commit` is the worktree's `HEAD` from before its Agent first started, or nil
-  when git could not tell. `session_id` and `cost_usd` are the Agent's, as its provider
-  reported them. `resume_count` is how often a restart has resumed the Agent since
+  when git could not tell. `session_id` is the Agent's, as its provider reported it.
+  `cost_usd` adds up its sessions, and `earlier_cost_usd` those before the current one. `resume_count` is how often a restart has resumed the Agent since
   it was started or a person retried it.
   """
   use Ecto.Schema
@@ -31,6 +31,7 @@ defmodule Taiichi.Runs.Operation do
     field :agent_ended_at, :utc_datetime
     field :session_id, :string
     field :cost_usd, :float
+    field :earlier_cost_usd, :float, default: 0.0
     field :resume_count, :integer, default: 0
     field :base_commit, :string
 

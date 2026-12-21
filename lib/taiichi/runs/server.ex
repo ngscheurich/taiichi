@@ -602,7 +602,9 @@ defmodule Taiichi.Runs.Server do
   defp persist_retry(data, andon, how, note) do
     now = DateTime.utc_now(:second)
     started = [agent_started_at: now, agent_ended_at: nil, resume_count: 0]
-    started = if how == :fresh, do: [session_id: nil, draft: nil] ++ started, else: started
+    cost = Repo.get!(Operation, data.operation_id).cost_usd || 0.0
+    fresh = [session_id: nil, draft: nil, earlier_cost_usd: cost]
+    started = if how == :fresh, do: fresh ++ started, else: started
 
     Multi.new()
     |> Multi.update(:andon, Ecto.Changeset.change(andon, retried_at: now, note: note))
@@ -690,7 +692,12 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp handle_agent_event({:result, result}, data) do
-    if result.cost_usd, do: store_on_operation(data, cost_usd: result.cost_usd)
+    # Of its whole session, so it replaces what the same session reported before.
+    if result.cost_usd do
+      earlier = Repo.get!(Operation, data.operation_id).earlier_cost_usd
+      store_on_operation(data, cost_usd: earlier + result.cost_usd)
+    end
+
     {:keep_state, put_in(data.agent.result, result)}
   end
 
