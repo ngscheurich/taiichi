@@ -43,6 +43,7 @@ defmodule Taiichi.Runs.Server do
     AgentInput,
     Andon,
     Artifact,
+    Inspection,
     Operation,
     RepositoryRules,
     Run,
@@ -124,7 +125,14 @@ defmodule Taiichi.Runs.Server do
         station,
         data
       ) do
-    case complete(data, station, operator, params) do
+    # An Inspection is decided by its id, so that a page which does not show it
+    # cannot complete the Operation past it.
+    result =
+      if waiting_inspection(data),
+        do: {:error, :inspection_waiting},
+        else: complete(data, station, operator, params)
+
+    case result do
       {:ok, next, transition} -> reply(transition, {:reply, from, {:ok, next}})
       {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
     end
@@ -139,16 +147,9 @@ defmodule Taiichi.Runs.Server do
 
     with :ok <- check_finished(reason, agent.result),
          :ok <- check_draft(data, station),
-         false <- Definition.inspection_required?(data.definition, station),
-         {:ok, _next, transition} <- complete_with_draft(data, station, agent.name) do
+         {:ok, transition} <- hand_over(data, station, agent.name) do
       transition
     else
-      # The draft waits for an Inspection.
-      true ->
-        store_on_operation(data, agent_ended_at: DateTime.utc_now(:second))
-        Runs.broadcast(data.run_id, :run_changed)
-        {:keep_state, data}
-
       {:error, reason} ->
         raise_andon(data, station, reason, agent.provider, agent.redact)
         {:keep_state, data}
@@ -193,6 +194,17 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
+  # Decided once, so a second request finds another Inspection or none.
+  def handle_event({:call, from}, {:decide_inspection, user, id, decision}, station, data) do
+    with %Inspection{id: ^id} = inspection <- waiting_inspection(data),
+         {:ok, answer, transition} <- decide(data, station, inspection, user, decision) do
+      reply(transition, {:reply, from, answer})
+    else
+      {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+      _none_or_another -> {:keep_state_and_data, [{:reply, from, {:error, :stale_inspection}}]}
+    end
+  end
+
   # The end of a port (from running git) and anything from an earlier Agent.
   def handle_event(:info, _message, _station, _data), do: :keep_state_and_data
 
@@ -213,6 +225,87 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
+  defp decide(data, station, inspection, user, :approve) do
+    decided = decided(inspection, user, outcome: :approved)
+    complete_inspected(data, station, agent(data, station), artifact(inspection.draft), decided)
+  end
+
+  # Browsers may send line breaks as CRLF, which is no edit.
+  defp decide(data, station, inspection, user, {:edit_and_approve, markdown}) do
+    markdown = String.replace(markdown, "\r\n", "\n")
+
+    if markdown == String.replace(inspection.draft || "", "\r\n", "\n") do
+      decide(data, station, inspection, user, :approve)
+    else
+      decided = decided(inspection, user, outcome: :approved, edited: true)
+      complete_inspected(data, station, agent(data, station), artifact(markdown), decided)
+    end
+  end
+
+  defp decide(data, station, inspection, user, {:take_over, params}),
+    do:
+      complete_inspected(
+        data,
+        station,
+        user,
+        params,
+        decided(inspection, user, outcome: :taken_over)
+      )
+
+  # The feedback is persisted before the Agent resumes, so that whatever goes wrong
+  # then does not lose it.
+  defp decide(data, station, inspection, user, {:request_changes, feedback}) do
+    decided = decided(inspection, user, outcome: :changes_requested, feedback: feedback)
+
+    with false <- blank?(feedback),
+         {:ok, session} <- session_to_retry(data, :resume),
+         {:ok, _} <- persist_changes_requested(data, decided) do
+      Runs.broadcast(data.run_id, :run_changed)
+      message = {session, AgentInput.request_changes(data.definition, station, feedback)}
+      data = start_agent(data, station, Definition.agent(data.definition, station), message)
+      {:ok, :ok, {:keep_state, data}}
+    else
+      true -> {:error, :feedback_required}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # In one step, so that the Operation always either waits for an Inspection or has
+  # an Agent at work.
+  defp persist_changes_requested(data, decided) do
+    started = [
+      agent_started_at: DateTime.utc_now(:second),
+      agent_ended_at: nil,
+      resume_count: 0
+    ]
+
+    Multi.new()
+    |> Multi.update(:inspection, decided)
+    |> Multi.update_all(:operation, open_operation(data), set: started)
+    |> then(&persist(fn -> Repo.transaction(&1) end))
+  end
+
+  defp artifact(markdown), do: %{"artifact" => markdown}
+
+  defp agent(data, station), do: {:agent, Definition.agent(data.definition, station)}
+
+  defp decided(inspection, user, changes) do
+    changes = [inspector_id: user.id, decided_at: DateTime.utc_now(:second)] ++ changes
+    Ecto.Changeset.change(inspection, changes)
+  end
+
+  defp complete_inspected(data, station, operator, params, decided) do
+    with {:ok, next, transition} <-
+           complete(data, station, operator, params, decided),
+         do: {:ok, {:ok, next}, transition}
+  end
+
+  defp waiting_inspection(data) do
+    Repo.one(
+      from i in Inspection, where: i.operation_id == ^data.operation_id and is_nil(i.decided_at)
+    )
+  end
+
   # On arrival, or when the Run's process has restarted.
   defp arrive(data, station, name) do
     operation = Repo.get!(Operation, data.operation_id)
@@ -224,7 +317,7 @@ defmodule Taiichi.Runs.Server do
       is_nil(operation.agent_started_at) ->
         {:keep_state, start_agent(data, station, name)}
 
-      # Its Agent finished and waits for an Inspection.
+      # Its Agent finished, and its work waits for an Inspection.
       operation.agent_ended_at ->
         :keep_state_and_data
 
@@ -485,8 +578,34 @@ defmodule Taiichi.Runs.Server do
       else: :ok
   end
 
-  defp complete_with_draft(data, station, name) do
-    complete(data, station, {:agent, name}, %{"artifact" => draft(data)})
+  # The Agent's work completes its Operation, or first waits for an Inspection.
+  defp hand_over(data, station, name) do
+    if Definition.inspection_required?(data.definition, station) do
+      with :ok <- hold_for_inspection(data), do: {:ok, {:keep_state, data}}
+    else
+      params = %{"artifact" => draft(data)}
+
+      with {:ok, _next, transition} <- complete(data, station, {:agent, name}, params),
+           do: {:ok, transition}
+    end
+  end
+
+  # Persisted before anyone hears of it. Whoever should know that an Inspection
+  # waits is told here. The token goes first, and the draft is read in the same
+  # transaction: nothing the Agent left behind can then submit another one.
+  defp hold_for_inspection(data) do
+    ended = [agent_ended_at: DateTime.utc_now(:second), token_hash: nil]
+
+    Multi.new()
+    |> Multi.update_all(:operation, open_operation(data), set: ended)
+    |> Multi.insert(:inspection, fn _changes ->
+      %Inspection{operation_id: data.operation_id, draft: draft(data)}
+    end)
+    |> then(&persist(fn -> Repo.transaction(&1) end))
+    |> case do
+      {:ok, _} -> Runs.broadcast(data.run_id, :run_changed)
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp draft(data), do: Repo.get!(Operation, data.operation_id).draft
@@ -498,13 +617,14 @@ defmodule Taiichi.Runs.Server do
   end
 
   # Completes the open Operation as `operator`: a `%User{}` or `{:agent, name}`.
+  # `inspected` is the changeset that decides its Inspection, if it had one.
   # Returns the Station that follows and the `:gen_statem` transition to it.
-  defp complete(data, station, operator, params) do
+  defp complete(data, station, operator, params, inspected \\ nil) do
     with {:ok, next, disposition} <- next_station(data, station, params),
          :ok <- commit_worktree(data, station, operator),
          final? = Definition.final?(data.definition, next),
          {:ok, %{next_operation: operation}} <-
-           persist_completion(data, operator, params, {disposition, next}, final?) do
+           persist_completion(data, operator, params, inspected, {disposition, next}, final?) do
       if final?, do: remove_worktree(data)
       Runs.broadcast(data.run_id, :run_changed)
 
@@ -518,6 +638,8 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp reply({:stop, reason}, reply), do: {:stop_and_reply, reason, [reply]}
+
+  defp reply({:keep_state, data}, reply), do: {:keep_state, data, [reply]}
 
   defp reply({:next_state, next, data, actions}, reply),
     do: {:next_state, next, data, [reply | actions]}
@@ -608,7 +730,7 @@ defmodule Taiichi.Runs.Server do
 
   # Completes the open Operation, stores its Artifact and opens an Operation on `next`.
   # A Final Station's Operation is completed on arrival and completes the Run.
-  defp persist_completion(data, operator, params, {disposition, next}, final?) do
+  defp persist_completion(data, operator, params, inspected, {disposition, next}, final?) do
     now = DateTime.utc_now(:second)
     completed = [completed_at: now] ++ operator_fields(operator)
 
@@ -617,6 +739,7 @@ defmodule Taiichi.Runs.Server do
       set: [disposition: disposition] ++ completed
     )
     |> insert_artifact(data.operation_id, params["artifact"])
+    |> decide_inspection(inspected)
     |> Multi.insert(
       :next_operation,
       struct!(%Operation{run_id: data.run_id, station: next}, if(final?, do: completed, else: []))
@@ -632,6 +755,9 @@ defmodule Taiichi.Runs.Server do
     end)
     |> then(&persist(fn -> Repo.transaction(&1) end))
   end
+
+  defp decide_inspection(multi, nil), do: multi
+  defp decide_inspection(multi, inspected), do: Multi.update(multi, :inspection, inspected)
 
   defp insert_artifact(multi, operation_id, body) when is_binary(body) do
     if String.trim(body) == "" do

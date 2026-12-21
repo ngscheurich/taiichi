@@ -30,6 +30,21 @@ defmodule Taiichi.Runs.AgentInput do
   end
 
   @doc """
+  The message that resumes the session of an Agent whose work a person inspected
+  and wants changed, with their `feedback`.
+  """
+  def request_changes(%Definition{} = definition, station, feedback) do
+    [
+      "A person inspected your work at the Station `#{station}` and requests changes. " <>
+        "Make them, then finish again. The Artifact you submitted is kept, so submit " <>
+        "the whole of it again if it changes.",
+      section("Their feedback", feedback),
+      section("Your Artifact", artifact_instructions(definition, station))
+    ]
+    |> Enum.join("\n\n")
+  end
+
+  @doc """
   The message that resumes the session of an Agent after an Andon, with the
   person's `note`, which may be nil.
   """

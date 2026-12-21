@@ -116,11 +116,14 @@ defmodule Taiichi.Runs do
     end
   end
 
-  @doc "Gets a Run with its Operations (oldest first, with Operator, Artifact and Andons) and Factory Version."
+  @doc "Gets a Run with its Operations (oldest first, with Operator, Artifact, Andons and Inspections) and Factory Version."
   def get_run!(id) do
     Run
     |> Repo.get!(id)
-    |> Repo.preload(operations: [:operator, :artifact, :andons], factory_version: :factory)
+    |> Repo.preload(
+      operations: [:operator, :artifact, :andons, inspections: :inspector],
+      factory_version: :factory
+    )
   end
 
   @doc """
@@ -237,7 +240,9 @@ defmodule Taiichi.Runs do
   Completes the Run's open Operation, `operation_id`, as the scope's user through the
   Run's process, which persists the transition before replying. Returns
   `{:error, :stale_operation}` when `operation_id` is no longer the open Operation, and
-  `{:error, :agent_running}` while an Agent works on it.
+  `{:error, :agent_running}` while an Agent works on it. Returns
+  `{:error, :inspection_waiting}` when its Agent's work waits for an Inspection, which
+  `decide_inspection/4` decides.
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"disposition"`, which a Station with several successors requires
   (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also
@@ -251,6 +256,23 @@ defmodule Taiichi.Runs do
   def complete_operation(%Scope{user: user}, run_id, operation_id, params) do
     call(run_id, {:complete_operation, user, operation_id, params})
   end
+
+  @doc """
+  Decides the Inspection `inspection_id` that the Run's open Operation waits for, as
+  the scope's user. `decision` is a `t:Taiichi.Reviews.Provider.decision/0`.
+
+  Approving uses the draft that this Inspection holds, whatever was submitted
+  since. Approving and taking over return `{:ok, next_station}` and have the errors
+  of `complete_operation/4`. Requesting changes returns `:ok` once that is persisted
+  and the Agent was started; an Agent that could not start is an Andon.
+
+  Returns `{:error, :stale_inspection}` when it no longer waits, such as after
+  another decision, `{:error, :feedback_required}` when the feedback is blank,
+  `{:error, :no_session}` when the Agent has none to resume, and
+  `{:error, :not_active}` when the Run has no process.
+  """
+  def decide_inspection(%Scope{user: user}, run_id, inspection_id, decision),
+    do: call(run_id, {:decide_inspection, user, inspection_id, decision})
 
   @doc """
   Issues a token that lets an Agent act on this Operation alone, through the MCP
@@ -307,7 +329,8 @@ defmodule Taiichi.Runs do
   id and Station, with that Station's Agent (nil when a person performs it) and description, its Dispositions (sorted; `[]`
   unless it has several successors), whether the Station always requires an
   Artifact, which of its Dispositions are Rework, its Agent's session (nil when
-  there is none to resume) and the Andon that stops the Run (nil when none does).
+  there is none to resume), the Andon that stops the Run and the Inspection that it
+  waits for (each nil when there is none; never both).
   """
   def current_step(%Run{operations: operations} = run) do
     operation = List.last(operations)
@@ -324,7 +347,8 @@ defmodule Taiichi.Runs do
       artifact_required: Definition.artifact_required?(definition, operation.station),
       rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1)),
       session_id: operation.session_id,
-      andon: if(run.status == :active, do: Operation.open_andon(operation))
+      andon: if(run.status == :active, do: Operation.open_andon(operation)),
+      inspection: if(run.status == :active, do: Operation.waiting_inspection(operation))
     }
   end
 
