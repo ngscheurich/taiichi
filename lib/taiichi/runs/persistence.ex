@@ -143,7 +143,7 @@ defmodule Taiichi.Runs.Persistence do
 
     Multi.new()
     |> Multi.update_all(:operation, operation(operation_id),
-      set: [disposition: completion.disposition] ++ completed
+      set: [disposition: completion.disposition] ++ completed ++ agent_ended(completion, now)
     )
     |> insert_artifact(operation_id, completion.params["artifact"])
     |> decide_inspection(completion.inspected)
@@ -171,6 +171,10 @@ defmodule Taiichi.Runs.Persistence do
   end
 
   defp operation(id), do: from(o in Operation, where: o.id == ^id)
+
+  # An Agent whose work was inspected, or that a person took over from, ended before.
+  defp agent_ended(%{operator: {:agent, _}, inspected: nil}, now), do: Operation.agent_ended(now)
+  defp agent_ended(_completion, _now), do: []
 
   defp operator_fields({:agent, name}), do: [operator_agent: name]
   defp operator_fields(user), do: [operator_id: user.id]

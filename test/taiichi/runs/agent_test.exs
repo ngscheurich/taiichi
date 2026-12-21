@@ -76,6 +76,17 @@ defmodule Taiichi.Runs.AgentTest do
     refute request.input =~ "requires an Artifact"
   end
 
+  test "an Agent that completes its Operation has ended, and can submit nothing more", context do
+    run = start_run(context)
+    assert_receive {:agent_started, agent, request}
+    submit(request, "The plan")
+    FakeInference.succeed(agent)
+
+    assert [%{station: "plan"} = operation, _implement] = Runs.get_run!(run.id).operations
+    assert operation.agent_ended_at
+    assert operation.token_hash == nil
+  end
+
   test "the input says what the Agent's tools allow, in its provider's words", context do
     start_run(context)
     assert_receive {:agent_started, agent, request}
