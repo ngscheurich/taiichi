@@ -7,6 +7,8 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
   """
   use TaiichiWeb, :html
 
+  import TaiichiWeb.RunLive.ScrapComponents
+
   attr :current, :map,
     required: true,
     doc: "as `Runs.current_operation/1` returns it, with an Inspection"
@@ -125,15 +127,7 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
           </p>
           {render_slot(@take_over)}
         </.disclosure>
-        <button
-          id="scrap-inspected-run"
-          type="button"
-          phx-click="scrap"
-          data-confirm="Scrap this Run? It cannot be resumed, and uncommitted changes in its worktree are lost."
-          class="btn btn-ghost btn-sm mt-4 text-error"
-        >
-          <.icon name="hero-x-circle" class="size-4" /> Scrap the Run
-        </button>
+        <.scrap_button id="scrap-inspected-run" worktree_path={@worktree_path} class="mt-4" />
       </div>
     </section>
     """

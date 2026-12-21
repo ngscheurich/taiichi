@@ -9,7 +9,7 @@ defmodule TaiichiWeb.RunLive.Show do
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
   alias Taiichi.Runs.{Activity, Operation, Worktree}
 
-  import TaiichiWeb.RunLive.InspectionComponents
+  import TaiichiWeb.RunLive.{InspectionComponents, ScrapComponents}
 
   @impl true
   def render(assigns) do
@@ -26,12 +26,7 @@ defmodule TaiichiWeb.RunLive.Show do
             :if={@run.status == :active}
             id="scrap-run"
             phx-click="scrap"
-            data-confirm={
-              if @run.worktree_path,
-                do:
-                  "Scrap this Run? It cannot be resumed, and uncommitted changes in its worktree are lost.",
-                else: "Scrap this Run? It cannot be resumed."
-            }
+            data-confirm={scrap_warning(@run.worktree_path)}
           >
             <.icon name="hero-x-circle" /> Scrap
           </.button>
@@ -604,15 +599,7 @@ defmodule TaiichiWeb.RunLive.Show do
       </div>
 
       <div class="mt-6 border-t border-base-300 pt-6">
-        <button
-          id="scrap-stopped-run"
-          type="button"
-          phx-click="scrap"
-          data-confirm="Scrap this Run? It cannot be resumed, and uncommitted changes in its worktree are lost."
-          class="btn btn-ghost btn-sm text-error"
-        >
-          <.icon name="hero-x-circle" class="size-4" /> Scrap the Run
-        </button>
+        <.scrap_button id="scrap-stopped-run" worktree_path={@run.worktree_path} />
       </div>
     </section>
     """
