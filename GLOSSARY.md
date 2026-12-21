@@ -51,8 +51,20 @@ Something an **Operation** produces, such as a plan or review feedback, visible 
 _Avoid_: Note, output, attachment
 
 **Operator**:
-The person or agent who completes an **Operation**.
+The person or **Agent** who completes an **Operation**.
 _Avoid_: Actor, user, assignee
+
+**Agent**:
+An AI **Operator** defined in a **Factory**, which performs the **Operations** at every **Station** that names it. A **Station** that names no **Agent** is performed by a person.
+_Avoid_: Bot, worker, assistant
+
+**Andon**:
+A stop of a **Run** at a **Station** because its **Agent** could not complete the **Operation**. The **Operation** stays open until a person retries the **Agent**, completes it themselves, or scraps the **Run**. The word is Japanese for a paper lantern. In the Toyota Production System, an andon is the signal board a worker lights, often by pulling a cord, to stop the line when something goes wrong so that people come to fix the problem at its source instead of passing a defect along. Here an **Agent** that stops lights the signal, and the **Run** waits for a person.
+_Avoid_: Failure, error, halt
+
+**Inspection**:
+A hold on an **Operation**, at a **Station** that asks for one, after its **Agent** submits its work. A person approves the work, edits and approves it, requests changes from the **Agent**, takes the **Operation** over, or scraps the **Run**. Unlike an **Andon**, nothing has gone wrong; the work is ready for a person.
+_Avoid_: Review, approval, sign-off, gate
 
 ## Work
 

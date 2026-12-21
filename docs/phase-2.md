@@ -1,0 +1,143 @@
+# Phase 2
+
+Phase 2 introduces **Agents**. Like Phase 1, it is prototyping: these decisions are a starting point, not a contract; change them in code when building shows a better path. Terms are defined in [GLOSSARY.md](../GLOSSARY.md). Where this document is silent, [phase-1.md](./phase-1.md) still holds.
+
+## Goal
+
+A **Task** goes through this **Factory**. **Agents** plan and implement, a person inspects the plan, and a person reviews the code, with at least one **Rework** loop back to an **Agent**. Every transition is persisted:
+
+```yaml
+routing:
+  start: plan
+
+  stations:
+    plan:
+      description: Put together an implementation approach
+      agent: planner
+      artifact: required
+      inspection: required
+      next: implement
+
+    implement:
+      description: Write the code and tests
+      agent: builder
+      artifact: required
+      next: review
+
+    review:
+      description: Review the changes locally
+      next:
+        approved: done
+        rejected: implement
+
+    done:
+      description: The change is finished
+
+agents:
+  planner:
+    description: Reads the Task and writes an implementation plan
+    prompt: Write a step-by-step plan. Do not change any files.
+    model: claude-opus-5-5
+    tools: [read_repo]
+
+  builder:
+    description: Implements the plan, including code and tests
+    prompt: Implement the plan. Keep the tests passing.
+    model: claude-sonnet-5-5
+    tools: [read_repo, write_repo, "Bash(mix test *)"]
+```
+
+Phase 1's rule that Taiichi does not touch the code repository no longer holds: **Agents** work in it.
+
+## Factories
+
+- A definition gains a top-level `agents` section beside `routing`. Each **Agent** accepts `description`, `prompt`, `model` and `tools`; any other key is an error.
+- A **Station** gains `agent`, which must name a defined **Agent**. A **Station** without one is performed by a person.
+- `agent` on a **Station** with several successors is an error. **Agents** choosing a **Disposition** is deferred to [#11](https://github.com/ngscheurich/taiichi/issues/11).
+- A **Station** gains `inspection: required`, valid only alongside `agent`. It is independent of `artifact`, so an **Inspection** may cover only a diff.
+- `model` passes through to the Inference provider.
+- `tools` holds abstract names that Taiichi maps for each provider: `read_repo` (`Read`, `Glob`, `Grep`), `write_repo` (`Edit`, `Write`) and `shell` (`Bash`). Provider-native rules such as `Bash(mix test *)` are allowed as an escape hatch. `run_tests` waits until a **Project** knows its test command.
+
+## Projects and worktrees
+
+- A **Project** gains an optional `repo_dir`, a local git checkout. Starting a **Run** on a **Factory** with **Agents** is refused when the **Project** has none.
+- A **Run** gets its own git worktree when it starts, from `repo_dir`'s current `HEAD`, on branch `taiichi/run-<id>`. When the **Run** completes or is scrapped, the worktree is removed and the branch is kept. Taiichi never merges.
+- Taiichi commits everything in the worktree when each **Operation** completes, with a message naming the **Run**, **Station** and **Operator**. **Agents** may also commit mid-**Operation** if their `tools` allow it.
+- A person-run **Station** shows the worktree path, so the person can work there.
+
+## Agents at work
+
+- When a **Run** arrives at an agent **Station**, the **Agent** starts automatically. There is no limit on concurrent **Agents**.
+- An **Agent**'s input is its `description` and `prompt`, the **Station**'s `description`, the **Task**'s Markdown, and every earlier **Artifact** in the **Run**, including one explaining a **Rework**.
+- An **Agent** produces an **Artifact** explicitly, by calling a `submit_artifact` tool on Taiichi's MCP endpoint. Calling it again replaces the draft until the **Operation** completes. Its final message is not an **Artifact**.
+- An **Operation** returned to through **Rework** starts a fresh session.
+- Tool calls outside `tools` are denied, not prompted. Denials show in the **Operation**'s activity and do not stop the **Agent**.
+- An **Operation** performed by an **Agent** records the **Agent**'s name as **Operator**; its Factory Version identifies it exactly. A **Run** records the user who started it, so every **Agent** action traces back to a person.
+
+## Inspection
+
+- When an **Agent** at a **Station** with `inspection: required` finishes, the **Operation** stays open for an **Inspection**.
+- The person sees the draft **Artifact** and the worktree's diff since the **Operation** began, as plain text.
+- They can:
+  - **approve**: the **Operation** completes with the **Agent**'s **Artifact**;
+  - **edit and approve**: they revise the **Artifact**, then the **Operation** completes;
+  - **request changes**: their feedback resumes the **Agent**'s session within the same **Operation**;
+  - **take over**: they complete the **Operation** themselves;
+  - **scrap** the **Run**.
+- Each draft and each piece of feedback is kept. Requested changes are a loop within one **Operation**, not **Rework**.
+- After an edit, the **Agent** stays the **Operator**. The **Inspection** records the person, that they edited, and the **Agent**'s last draft beside the approved **Artifact**.
+- **Inspection** goes through the Review provider. Phase 2 implements it for Local only, in the built-in UI.
+
+## Andon
+
+- An **Andon** stops the **Run** when:
+  - the **Agent** exits with an error;
+  - it exits without an **Artifact** at a **Station** whose `artifact` is `required`;
+  - an automatic resume fails;
+  - a person presses **Stop** on a running **Agent**.
+- There is no automatic timeout.
+- From an **Andon**, a person can:
+  - **retry**, resuming the session with an optional note;
+  - **retry fresh**, starting a new session in the same **Operation** and worktree;
+  - complete the **Operation** themselves;
+  - scrap the **Run**.
+- **Runs** have no failed status; a stopped **Run** stays active.
+
+## Engine
+
+- Each running **Agent** is an OS process supervised from the **Run**'s process, started with [erlexec](https://hex.pm/packages/erlexec) in its own process group so its children die with it.
+- On boot, an **Operation** whose **Agent** was running resumes its session automatically. If the resume fails, it is an **Andon**.
+- Each **Operation** stores its **Agent**'s session id, its activity (messages, tool calls, denials) and the cost reported at the end. The **Run** view streams the activity live.
+
+## Providers
+
+- **Inference** (new): Claude Code, driven by `claude -p` with stream-json input and output over erlexec, using the subscription login. A behaviour leaves room for other providers, including any that speak ACP.
+- **Review**: the Local provider gains **Inspection**.
+- **Notification** (new): Slack, through one incoming-webhook URL read from an environment variable. There is still no provider settings UI. It notifies when:
+  - a **Run** arrives at a person-run **Station**;
+  - an **Inspection** is waiting;
+  - an **Andon** stops a **Run**;
+  - a **Run** completes.
+- **Taiichi MCP endpoint**: Phoenix serves the tools Taiichi provides to **Agents**, starting with `submit_artifact`. Each **Operation** gets a token scoped to it.
+
+## Screens
+
+1. Projects: `repo_dir` on create and edit.
+2. Run:
+   - live **Agent** activity, with **Stop**;
+   - the **Inspection** panel, showing the draft, the diff and its actions;
+   - the **Andon** panel, showing its cause and actions;
+   - the worktree path at person-run **Stations**.
+
+## Risks
+
+- **No sandbox.** The Sandbox provider arrives in Phase 3. Until then, an **Agent** with `Bash` can reach anything the user running Taiichi can, beyond its worktree. Phase 2 relies on `tools` and Claude Code's own permission checks.
+
+## Deferred
+
+- **Agents** choosing a **Disposition**: [#11](https://github.com/ngscheurich/taiichi/issues/11).
+- Sending permission prompts to a person mid-**Operation**, through `--permission-prompt-tool`.
+- `run_tests`, which needs each **Project**'s test command.
+- **Inspection** on person-run **Stations**, if Taiichi gains more users.
+- Timeouts, and limits on concurrent **Agents** (Kanban).
+- An ACP-based Inference provider.
