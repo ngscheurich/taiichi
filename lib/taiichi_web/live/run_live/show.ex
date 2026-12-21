@@ -467,11 +467,11 @@ defmodule TaiichiWeb.RunLive.Show do
       phx-submit="complete"
       class={@class}
     >
-      <input type="hidden" name={@form[:operation_id].name} value={@current.operation_id} />
-      <input
+      <.input field={@form[:operation_id]} type="hidden" value={@current.operation_id} />
+      <.input
         :if={@current.inspection}
+        field={@form[:inspection_id]}
         type="hidden"
-        name={@form[:inspection_id].name}
         value={@current.inspection.id}
       />
       <fieldset :if={@current.dispositions != []} id="dispositions" class="mb-4">
@@ -558,7 +558,7 @@ defmodule TaiichiWeb.RunLive.Show do
           phx-submit="retry"
           class="mt-2"
         >
-          <input type="hidden" name={@note_form[:andon_id].name} value={@current.andon.id} />
+          <.input field={@note_form[:andon_id]} type="hidden" value={@current.andon.id} />
           <.input
             field={@note_form[:note]}
             id={"retry-note-#{@current.andon.id}"}

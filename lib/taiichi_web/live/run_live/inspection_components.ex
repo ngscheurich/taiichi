@@ -63,7 +63,7 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
             phx-change="edit_artifact"
             phx-submit="edit_and_approve"
           >
-            <.inspection_id form={@edit_form} inspection={@current.inspection} />
+            <.input field={@edit_form[:inspection_id]} type="hidden" value={@current.inspection.id} />
             <.input
               field={@edit_form[:artifact]}
               id={"edited-artifact-#{@current.inspection.id}"}
@@ -95,7 +95,7 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
           phx-change="edit_feedback"
           phx-submit="request_changes"
         >
-          <.inspection_id form={@feedback_form} inspection={@current.inspection} />
+          <.input field={@feedback_form[:inspection_id]} type="hidden" value={@current.inspection.id} />
           <.input
             field={@feedback_form[:feedback]}
             id={"feedback-#{@current.inspection.id}"}
@@ -133,15 +133,6 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
         </button>
       </div>
     </section>
-    """
-  end
-
-  attr :form, :any, required: true
-  attr :inspection, :map, required: true
-
-  defp inspection_id(assigns) do
-    ~H"""
-    <input type="hidden" name={@form[:inspection_id].name} value={@inspection.id} />
     """
   end
 
