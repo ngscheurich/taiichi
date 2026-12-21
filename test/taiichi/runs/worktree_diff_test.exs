@@ -66,15 +66,13 @@ defmodule Taiichi.Runs.WorktreeDiffTest do
     File.write!(hook, "#!/bin/sh\ntouch #{tmp_dir}/hook-ran\n")
     File.chmod!(hook, 0o755)
     before = snapshot(path)
-    temporary = fn -> Path.wildcard(Path.join(System.tmp_dir!(), "taiichi-diff-*")) end
-    left = temporary.()
 
     assert {:ok, %{text: text}} = Worktree.diff(path, base)
 
     assert text =~ "+untracked"
     assert snapshot(path) == before
     refute File.exists?(Path.join(tmp_dir, "hook-ran"))
-    assert temporary.() == left
+    assert File.ls!(Path.dirname(path)) == [Path.basename(path)]
   end
 
   test "shows binary files by name and bytes that are not text as replacements", context do

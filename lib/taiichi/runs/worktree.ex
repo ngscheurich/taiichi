@@ -47,7 +47,8 @@ defmodule Taiichi.Runs.Worktree do
   """
   def diff(path, base, opts \\ []) do
     max = Keyword.get(opts, :max_bytes, @max_diff_bytes)
-    temporary = Path.join(System.tmp_dir!(), "taiichi-diff-#{Ecto.UUID.generate()}")
+    # On the worktree's own disk, as it can grow as large as the changes.
+    temporary = Path.join(Path.dirname(path), ".diff-#{Ecto.UUID.generate()}")
 
     try do
       with {:ok, env} <- copy_index(path, temporary),
