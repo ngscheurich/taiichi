@@ -18,11 +18,22 @@ defmodule Taiichi.Runs.AgentInput do
       agent.description,
       section("Instructions", agent.prompt),
       section("This Station", station_description),
+      section("Your Artifact", artifact_instructions(definition, station)),
       "# Task\n\n# #{task.title}\n\n#{task.description}"
       | artifacts(operations)
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.join("\n\n")
+  end
+
+  defp artifact_instructions(definition, station) do
+    rule =
+      if Definition.artifact_required?(definition, station),
+        do: "This Station requires an Artifact.",
+        else: "This Station may produce an Artifact, for later Stations to read."
+
+    "#{rule} Submit it with the `submit_artifact` tool before you finish. " <>
+      "Only what you submit is kept; your final message is not."
   end
 
   defp artifacts(operations) do

@@ -81,6 +81,20 @@ defmodule Taiichi.Runs.AgentTest do
         do: assert(request.input =~ text)
   end
 
+  test "the input says how to submit an Artifact, and whether one is required", context do
+    start(context)
+    assert_receive {:agent_started, agent, request}
+    assert request.input =~ "`submit_artifact`"
+    assert request.input =~ "requires an Artifact"
+
+    submit(request, "The plan")
+    FakeInference.succeed(agent)
+
+    assert_receive {:agent_started, _agent, request}
+    assert request.input =~ "`submit_artifact`"
+    refute request.input =~ "requires an Artifact"
+  end
+
   test "a clean exit completes the Operation with the draft, as the Agent", context do
     run = start(context)
     assert_receive {:agent_started, agent, request}

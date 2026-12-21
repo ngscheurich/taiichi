@@ -1,0 +1,321 @@
+defmodule Taiichi.Inference.ClaudeCodeTest do
+  # Not async: the stub replaces `claude` for the whole application.
+  use ExUnit.Case
+
+  alias Taiichi.Inference.{ClaudeCode, Request}
+
+  @moduletag :tmp_dir
+  @moduletag :capture_log
+
+  # The events come from claude 2.1.353, shortened.
+  @connected ~s({"type":"system","subtype":"init","mcp_servers":[{"name":"taiichi","status":"connected"}]})
+  @result ~s({"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.25,"result":"Done."})
+
+  setup %{tmp_dir: tmp_dir} do
+    Process.flag(:trap_exit, true)
+    worktree = Path.join(tmp_dir, "worktree")
+    File.mkdir_p!(worktree)
+    %{worktree: worktree}
+  end
+
+  # Replaces `claude` with a shell script, which runs in the worktree.
+  defp stub_claude(tmp_dir, script) do
+    path = Path.join(tmp_dir, "claude")
+    File.write!(path, "#!/bin/sh\n" <> script)
+    File.chmod!(path, 0o755)
+    Application.put_env(:taiichi, :claude_executable, path)
+    on_exit(fn -> Application.delete_env(:taiichi, :claude_executable) end)
+  end
+
+  defp start(worktree, attrs \\ []) do
+    request =
+      struct!(%Request{worktree_path: worktree, input: "Do it", mcp_token: "s3cret"}, attrs)
+
+    {:ok, agent} = ClaudeCode.start_link(request)
+    agent
+  end
+
+  test "hands claude the input in the worktree and reports the session and result", context do
+    stub_claude(context.tmp_dir, """
+    cat > stdin
+    echo '#{@connected}'
+    echo '#{@result}'
+    """)
+
+    agent = start(context.worktree, input: "Fix “it”\nnow")
+
+    assert_receive {:EXIT, ^agent, :normal}, 5000
+    assert_received {:inference, ^agent, {:session, session_id}}
+    assert {:ok, _} = Ecto.UUID.cast(session_id)
+
+    assert_received {:inference, ^agent,
+                     {:result, %{error?: false, cost_usd: 0.25, message: "Done."}}}
+
+    assert JSON.decode!(File.read!(Path.join(context.worktree, "stdin"))) == %{
+             "type" => "user",
+             "message" => %{"role" => "user", "content" => "Fix “it”\nnow"}
+           }
+  end
+
+  # Saves what `claude` was started with in the worktree.
+  @recorder """
+  for arg in "$@"; do echo "$arg" >> args; done
+  env > env
+  while [ "$1" != --mcp-config ]; do shift; done
+  cat "$2" > config
+  ls -ld "$(dirname "$2")" > config_dir
+  echo '#{@connected}'
+  echo '#{@result}'
+  """
+
+  defp record(context, attrs) do
+    stub_claude(context.tmp_dir, @recorder)
+    agent = start(context.worktree, attrs)
+    assert_receive {:EXIT, ^agent, :normal}, 5000
+    assert_received {:inference, ^agent, {:session, session_id}}
+
+    read = &File.read!(Path.join(context.worktree, &1))
+
+    %{
+      session_id: session_id,
+      args: String.split(read.("args"), "\n", trim: false) |> Enum.drop(-1),
+      env: read.("env"),
+      config: JSON.decode!(read.("config")),
+      config_dir: read.("config_dir")
+    }
+  end
+
+  defp following(args, flag), do: Enum.at(args, Enum.find_index(args, &(&1 == flag)) + 1)
+
+  test "confines claude to the Agent's tools and submit_artifact, never prompting", context do
+    %{args: args, session_id: session_id} =
+      record(context, model: "haiku", tools: ["read_repo", "Bash(mix test *)", "Bash(git log *)"])
+
+    assert following(args, "--model") == "haiku"
+    assert following(args, "--session-id") == session_id
+    assert following(args, "--permission-mode") == "dontAsk"
+    assert "--restricted" in args
+    assert "--strict-mcp-config" in args
+    assert following(args, "--tools") == "Read,Glob,Grep,Bash"
+
+    assert Enum.drop_while(args, &(&1 != "--allowedTools")) == [
+             "--allowedTools",
+             "mcp__taiichi__submit_artifact",
+             "Read",
+             "Glob",
+             "Grep",
+             "Bash(mix test *)",
+             "Bash(git log *)"
+           ]
+  end
+
+  test "gives an Agent without tools or a model none", context do
+    %{args: args} = record(context, [])
+    assert following(args, "--tools") == ""
+    refute "--model" in args
+  end
+
+  test "passes the MCP token only in a private file, removed afterwards", context do
+    %{args: args, env: env, config: config, config_dir: config_dir} = record(context, [])
+
+    assert config == %{
+             "mcpServers" => %{
+               "taiichi" => %{
+                 "type" => "http",
+                 "url" => "http://127.0.0.1:#{System.get_env("PORT", "4000")}/mcp",
+                 "headers" => %{"Authorization" => "Bearer s3cret"}
+               }
+             }
+           }
+
+    refute Enum.any?(args, &(&1 =~ "s3cret"))
+    refute env =~ "s3cret"
+    assert "drwx------" <> _ = config_dir
+    refute File.exists?(Path.dirname(following(args, "--mcp-config")))
+  end
+
+  test "copes with more input and output than a pipe holds", context do
+    input = String.duplicate("0123456789", 30_000)
+    text = String.duplicate("é", 1000)
+    line = ~s({"type":"assistant","message":{"content":[{"type":"text","text":"#{text}"}]}})
+    File.write!(Path.join(context.worktree, "output"), String.duplicate(line <> "\n", 200))
+
+    stub_claude(context.tmp_dir, """
+    echo '#{@connected}'
+    cat output
+    cat > stdin
+    echo '#{@result}'
+    """)
+
+    agent = start(context.worktree, input: input)
+    assert_receive {:EXIT, ^agent, :normal}, 5000
+
+    stdin = JSON.decode!(File.read!(Path.join(context.worktree, "stdin")))
+    assert stdin["message"]["content"] == input
+
+    for _ <- 1..200,
+        do: assert_received({:inference, ^agent, {:activity, {:message, ^text}}})
+
+    assert_received {:inference, ^agent, {:result, _}}
+  end
+
+  test "fails with what claude said when it exits with an error", context do
+    stub_claude(context.tmp_dir, """
+    echo '#{@connected}'
+    echo 'No conversation found' >&2
+    exit 3
+    """)
+
+    agent = start(context.worktree)
+    assert_receive {:EXIT, ^agent, reason}, 5000
+    assert reason == {:shutdown, {:claude_exit, {:status, 3}, "No conversation found"}}
+  end
+
+  # A `claude` with a child, which never ends by itself.
+  @endless """
+  sleep 300 &
+  echo "$$ $!" > pids
+  echo '#{@connected}'
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working"}]}}'
+  wait
+  """
+
+  defp start_endless(context) do
+    agent = start(context.worktree)
+    assert_receive {:inference, ^agent, {:activity, {:message, "Working"}}}, 5000
+    pids = context.worktree |> Path.join("pids") |> File.read!() |> String.split()
+    assert Enum.all?(pids, &os_alive?/1)
+    {agent, pids}
+  end
+
+  defp os_alive?(pid), do: match?({_, 0}, System.cmd("ps", ["-p", pid]))
+
+  test "stopping returns once claude and its children are gone", context do
+    stub_claude(context.tmp_dir, @endless)
+    {agent, pids} = start_endless(context)
+
+    assert ClaudeCode.stop(agent) == :ok
+
+    refute Enum.any?(pids, &os_alive?/1)
+    assert_received {:EXIT, ^agent, _reason}
+  end
+
+  test "claude and its children die with the process that started the Agent", context do
+    stub_claude(context.tmp_dir, @endless)
+    test = self()
+
+    owner =
+      spawn(fn ->
+        Process.flag(:trap_exit, true)
+        send(test, start_endless(context))
+        receive do: (:never -> :ok)
+      end)
+
+    assert_receive {agent, pids}, 5000
+    ref = Process.monitor(agent)
+    Process.exit(owner, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^agent, _reason}, 5000
+    refute Enum.any?(pids, &os_alive?/1)
+  end
+
+  for {servers, status} <- [
+        {~s([{"name":"taiichi","status":"failed"}]), "failed"},
+        {"[]", "missing"}
+      ] do
+    test "fails when claude reports Taiichi's MCP server as #{status}", context do
+      stub_claude(context.tmp_dir, """
+      echo $$ > pid
+      echo '{"type":"system","subtype":"init","mcp_servers":#{unquote(servers)}}'
+      sleep 300
+      """)
+
+      agent = start(context.worktree)
+      assert_receive {:EXIT, ^agent, reason}, 5000
+      assert reason == {:shutdown, {:mcp_not_connected, unquote(status)}}
+      refute context.worktree |> Path.join("pid") |> File.read!() |> String.trim() |> os_alive?()
+    end
+  end
+
+  test "reports messages, tool calls, their results and denials in order", context do
+    File.write!(Path.join(context.worktree, "output"), """
+    {"type":"system","subtype":"thinking_tokens"}
+    not json
+    {"type":"assistant","message":{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"Looking."},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}]}}
+    {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hello"}]}}
+    {"type":"user","message":{"content":"a plain message"}}
+    {"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"t2","message":"No."}
+    {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":[{"type":"text","text":"No"},{"type":"text","text":"way"}]}]}}
+    """)
+
+    stub_claude(context.tmp_dir, "echo '#{@connected}'; cat output; echo '#{@result}'")
+    agent = start(context.worktree)
+    assert_receive {:EXIT, ^agent, :normal}, 5000
+
+    assert activities(agent) == [
+             {:message, "Looking."},
+             {:tool_call, %{id: "t1", name: "Read", input: %{"file_path" => "a"}}},
+             {:tool_result, %{id: "t1", content: "hello", error?: false}},
+             {:denied, %{id: "t2", name: "Bash", message: "No."}},
+             {:tool_result, %{id: "t2", content: "No\nway", error?: true}}
+           ]
+  end
+
+  defp activities(agent) do
+    receive do
+      {:inference, ^agent, {:activity, activity}} -> [activity | activities(agent)]
+    after
+      0 -> []
+    end
+  end
+
+  test "reports a failed result, whose cost may be a whole number", context do
+    stub_claude(context.tmp_dir, """
+    echo '#{@connected}'
+    echo '{"type":"result","subtype":"error_during_execution","is_error":true,"total_cost_usd":0,"errors":["Overloaded"]}'
+    """)
+
+    agent = start(context.worktree)
+    assert_receive {:EXIT, ^agent, :normal}, 5000
+    assert_received {:inference, ^agent, {:result, result}}
+    assert result === %{error?: true, cost_usd: 0.0, message: "Overloaded"}
+  end
+
+  test "resumes a session instead of starting one", context do
+    session_id = "11111111-2222-3333-4444-555555555555"
+    recorded = record(context, resume: session_id)
+
+    assert recorded.session_id == session_id
+    assert following(recorded.args, "--resume") == session_id
+    refute "--session-id" in recorded.args
+  end
+
+  test "uses the login, not an API key that Taiichi happens to have", context do
+    System.put_env("ANTHROPIC_API_KEY", "sk-test")
+    on_exit(fn -> System.delete_env("ANTHROPIC_API_KEY") end)
+
+    refute record(context, []).env =~ "ANTHROPIC_API_KEY"
+  end
+
+  test "removes the MCP token's file once claude has read it", context do
+    stub_claude(context.tmp_dir, """
+    while [ "$1" != --mcp-config ]; do shift; done
+    echo "$2" > config_path
+    #{@endless}
+    """)
+
+    {agent, _pids} = start_endless(context)
+    path = context.worktree |> Path.join("config_path") |> File.read!() |> String.trim()
+
+    assert path =~ "mcp.json"
+    refute File.exists?(path)
+    ClaudeCode.stop(agent)
+  end
+
+  test "fails when claude is not installed", context do
+    Application.put_env(:taiichi, :claude_executable, "no-such-claude")
+    on_exit(fn -> Application.delete_env(:taiichi, :claude_executable) end)
+
+    agent = start(context.worktree)
+    assert_receive {:EXIT, ^agent, {:shutdown, {:not_found, "no-such-claude"}}}, 5000
+  end
+end

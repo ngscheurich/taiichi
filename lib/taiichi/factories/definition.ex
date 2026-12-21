@@ -20,7 +20,7 @@ defmodule Taiichi.Factories.Definition do
 
   An Agent holds `description`, `prompt`, `model` and `tools`. `tools` lists
   abstract names (`read_repo`, `write_repo`, `shell`) or provider-native rules
-  such as `Bash(mix test *)`; `claude_code_tools/2` maps them for Claude Code.
+  such as `Bash(mix test *)`; `claude_code_tools/1` maps them for Claude Code.
 
   A Station's Rework Dispositions are derived, not declared: a Disposition is
   Rework when it leads back along a back edge, to a Station that every path
@@ -95,12 +95,12 @@ defmodule Taiichi.Factories.Definition do
   }
 
   @doc """
-  The Claude Code tool rules for `agent`'s `tools`: each abstract name expands
+  The Claude Code tool rules for an Agent's `tools`: each abstract name expands
   to its Claude Code tools, and a provider-native rule passes through as is.
   """
-  @spec claude_code_tools(t(), String.t()) :: [String.t()]
-  def claude_code_tools(%__MODULE__{agents: agents}, agent) do
-    agents[agent].tools
+  @spec claude_code_tools([String.t()]) :: [String.t()]
+  def claude_code_tools(tools) do
+    tools
     |> Enum.flat_map(&Map.get(@claude_code_tools, &1, [&1]))
     |> Enum.uniq()
   end
