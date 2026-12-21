@@ -513,23 +513,13 @@ defmodule Taiichi.Factories.DefinitionTest do
       assert {:error, ["agents: must be a mapping of agent names"]} = Definition.parse(yaml)
     end
 
-    test "maps an Agent's tools for the Claude Code provider" do
-      assert {:ok, definition} = Definition.parse(@phase_2_goal)
-
-      assert Definition.claude_code_tools(definition.agents["planner"].tools) == [
-               "Read",
-               "Glob",
-               "Grep"
-             ]
-
-      assert Definition.claude_code_tools(definition.agents["builder"].tools) ==
-               ["Read", "Glob", "Grep", "Edit", "Write", "Bash(mix test *)"]
-    end
-
-    test "maps shell to Bash" do
-      yaml = String.replace(@phase_2_goal, "tools: [read_repo]\n", "tools: [shell]\n")
+    test "accepts every abstract tool name" do
+      tools = Definition.abstract_tools()
+      assert Enum.sort(tools) == ["read_repo", "shell", "write_repo"]
+      list = "tools: [#{Enum.join(tools, ", ")}]\n"
+      yaml = String.replace(@phase_2_goal, "tools: [read_repo]\n", list)
       assert {:ok, definition} = Definition.parse(yaml)
-      assert Definition.claude_code_tools(definition.agents["planner"].tools) == ["Bash"]
+      assert definition.agents["planner"].tools == tools
     end
 
     test "rejects unknown abstract tool names and non-list tools" do

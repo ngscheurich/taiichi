@@ -36,6 +36,20 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     agent
   end
 
+  test "maps an Agent's tools to Claude Code's, and passes its own rules through" do
+    assert ClaudeCode.tool_rules(["read_repo"]) == ["Read", "Glob", "Grep"]
+
+    assert ClaudeCode.tool_rules(["read_repo", "write_repo", "Bash(mix test *)"]) ==
+             ["Read", "Glob", "Grep", "Edit", "Write", "Bash(mix test *)"]
+
+    assert ClaudeCode.tool_rules(["shell"]) == ["Bash"]
+  end
+
+  test "maps every abstract tool that a Factory may name" do
+    for tool <- Taiichi.Factories.Definition.abstract_tools(),
+        do: refute(tool in ClaudeCode.tool_rules([tool]))
+  end
+
   test "hands claude the input in the worktree and reports the session and result", context do
     stub_claude(context.tmp_dir, """
     cat > stdin

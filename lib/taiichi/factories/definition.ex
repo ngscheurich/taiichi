@@ -20,7 +20,7 @@ defmodule Taiichi.Factories.Definition do
 
   An Agent holds `description`, `prompt`, `model` and `tools`. `tools` lists
   abstract names (`read_repo`, `write_repo`, `shell`) or provider-native rules
-  such as `Bash(mix test *)`; `claude_code_tools/1` maps them for Claude Code.
+  such as `Bash(mix test *)`. Each Inference provider maps the abstract names to its own.
 
   A Station's Rework Dispositions are derived, not declared: a Disposition is
   Rework when it leads back along a back edge, to a Station that every path
@@ -93,22 +93,11 @@ defmodule Taiichi.Factories.Definition do
   def inspection_required?(%__MODULE__{stations: stations}, station),
     do: stations[station].inspection
 
-  @claude_code_tools %{
-    "read_repo" => ["Read", "Glob", "Grep"],
-    "write_repo" => ["Edit", "Write"],
-    "shell" => ["Bash"]
-  }
+  @abstract_tools ["read_repo", "write_repo", "shell"]
 
-  @doc """
-  The Claude Code tool rules for an Agent's `tools`: each abstract name expands
-  to its Claude Code tools, and a provider-native rule passes through as is.
-  """
-  @spec claude_code_tools([String.t()]) :: [String.t()]
-  def claude_code_tools(tools) do
-    tools
-    |> Enum.flat_map(&Map.get(@claude_code_tools, &1, [&1]))
-    |> Enum.uniq()
-  end
+  @doc "The names in an Agent's `tools` that every Inference provider maps to tools of its own."
+  @spec abstract_tools() :: [String.t()]
+  def abstract_tools, do: @abstract_tools
 
   @spec parse(String.t()) :: {:ok, t()} | {:error, [String.t()]}
   def parse(yaml) when is_binary(yaml) do
@@ -312,7 +301,7 @@ defmodule Taiichi.Factories.Definition do
   # `Bash(mix test *)` or an `mcp__` tool, is a provider-native rule.
   defp tool_error(tool) when is_binary(tool) do
     if tool =~ ~r/^[a-z][a-z0-9_]*$/ and not String.starts_with?(tool, "mcp__") and
-         not Map.has_key?(@claude_code_tools, tool),
+         tool not in @abstract_tools,
        do: ~s(tools: unknown tool "#{tool}")
   end
 

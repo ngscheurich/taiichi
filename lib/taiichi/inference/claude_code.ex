@@ -18,13 +18,18 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   require Logger
 
-  alias Taiichi.Factories.Definition
   alias Taiichi.Inference.Request
 
   # Characters of stderr to report when `claude` fails.
   @kept_stderr 2000
 
   @marker "TAIICHI_AGENT_OF"
+
+  @tools %{
+    "read_repo" => ["Read", "Glob", "Grep"],
+    "write_repo" => ["Edit", "Write"],
+    "shell" => ["Bash"]
+  }
 
   # Seconds between SIGTERM and SIGKILL. On SIGTERM `claude` ends its own Bash
   # commands.
@@ -235,12 +240,23 @@ defmodule Taiichi.Inference.ClaudeCode do
     end
   end
 
+  @doc """
+  The Claude Code tool rules for an Agent's `tools`: each abstract name expands
+  to its Claude Code tools, and a provider-native rule passes through as is.
+  """
+  @spec tool_rules([String.t()]) :: [String.t()]
+  def tool_rules(tools) do
+    tools
+    |> Enum.flat_map(&Map.get(@tools, &1, [&1]))
+    |> Enum.uniq()
+  end
+
   # `--tools` is what exists and `--allowedTools` what may run without asking;
   # `dontAsk` denies the rest. `--restricted` keeps the user's own settings from
   # allowing more, and file tools inside the worktree. `--allowedTools` takes
   # every argument after it, so it comes last.
   defp args(request, session_id, config_dir) do
-    rules = Definition.claude_code_tools(request.tools)
+    rules = tool_rules(request.tools)
     names = rules |> Enum.map(&hd(String.split(&1, "("))) |> Enum.uniq()
 
     ~w(-p --verbose --input-format stream-json --output-format stream-json) ++
