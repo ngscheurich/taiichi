@@ -8,8 +8,9 @@ defmodule Taiichi.Runs.AgentInput do
   @doc """
   The input for the Agent named by `station`, working on `task`. `operations`
   are the Run's so far, oldest first, with Operator and Artifact preloaded.
+  `rules` are the repository's, from `Taiichi.Runs.RepositoryRules.read/1`.
   """
-  def build(%Definition{} = definition, station, %Task{} = task, operations) do
+  def build(%Definition{} = definition, station, %Task{} = task, operations, rules) do
     %{agent: name, description: station_description} = definition.stations[station]
     agent = definition.agents[name]
 
@@ -19,9 +20,11 @@ defmodule Taiichi.Runs.AgentInput do
       section("Instructions", agent.prompt),
       section("This Station", station_description),
       section("Your Artifact", artifact_instructions(definition, station)),
+      repository_rules(rules),
       "# Task\n\n# #{task.title}\n\n#{task.description}"
       | artifacts(operations)
     ]
+    |> List.flatten()
     |> Enum.reject(&is_nil/1)
     |> Enum.join("\n\n")
   end
@@ -34,6 +37,10 @@ defmodule Taiichi.Runs.AgentInput do
 
     "#{rule} Submit it with the `submit_artifact` tool before you finish. " <>
       "Only what you submit is kept; your final message is not."
+  end
+
+  defp repository_rules(rules) do
+    for {file, body} <- rules, do: section("The repository's rules, from `#{file}`", body)
   end
 
   defp artifacts(operations) do

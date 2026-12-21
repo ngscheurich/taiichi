@@ -95,6 +95,51 @@ defmodule Taiichi.Runs.AgentTest do
     refute request.input =~ "requires an Artifact"
   end
 
+  test "the input has the repository's rules, as they are when the Agent starts", context do
+    commit_to_repo(context, fn repo ->
+      File.write!(Path.join(repo, "AGENTS.md"), "Use tabs.")
+      File.write!(Path.join(repo, "CLAUDE.md"), "@AGENTS.md\n\nRun the linter.")
+    end)
+
+    run = start(context)
+    assert_receive {:agent_started, agent, request}
+    assert request.input =~ "# The repository's rules, from `AGENTS.md`\n\nUse tabs."
+    assert request.input =~ "# The repository's rules, from `CLAUDE.md`\n\n@AGENTS.md"
+    assert request.input =~ "Run the linter."
+
+    File.write!(Path.join(run.worktree_path, "AGENTS.md"), "Use spaces.")
+    submit(request, "The plan")
+    FakeInference.succeed(agent)
+
+    assert_receive {:agent_started, _agent, request}
+    assert request.input =~ "Use spaces."
+    refute request.input =~ "Use tabs."
+  end
+
+  for {name, agents, claude} <- [
+        {"CLAUDE.md is a symlink to AGENTS.md", "Use tabs.", {:link, "AGENTS.md"}},
+        {"AGENTS.md is a symlink to CLAUDE.md", {:link, "CLAUDE.md"}, "Use tabs."},
+        {"CLAUDE.md only imports AGENTS.md", "Use tabs.", "@AGENTS.md\n"},
+        {"AGENTS.md only imports CLAUDE.md", "@./CLAUDE.md\n", "Use tabs."}
+      ] do
+    @tag agents: agents, claude: claude
+    test "the input has the repository's rules once when #{name}", context do
+      commit_to_repo(context, fn repo ->
+        for {file, content} <- [{"AGENTS.md", context.agents}, {"CLAUDE.md", context.claude}] do
+          case content do
+            {:link, target} -> File.ln_s!(target, Path.join(repo, file))
+            body -> File.write!(Path.join(repo, file), body)
+          end
+        end
+      end)
+
+      start(context)
+      assert_receive {:agent_started, _agent, request}
+      assert length(String.split(request.input, "The repository's rules")) == 2
+      assert request.input =~ "Use tabs."
+    end
+  end
+
   test "a clean exit completes the Operation with the draft, as the Agent", context do
     run = start(context)
     assert_receive {:agent_started, agent, request}
@@ -316,6 +361,12 @@ defmodule Taiichi.Runs.AgentTest do
 
     assert log =~ logged
     refute_received {:agent_started, _, _}
+  end
+
+  defp commit_to_repo(%{project: %{repo_dir: repo}}, change) do
+    change.(repo)
+    git!(repo, ["add", "-A"])
+    git!(repo, ["commit", "--quiet", "-m", "change"])
   end
 
   defp submit(request, markdown) do

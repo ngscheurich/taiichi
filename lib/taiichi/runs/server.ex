@@ -26,7 +26,7 @@ defmodule Taiichi.Runs.Server do
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
   alias Taiichi.{Inference, Projects, Repo, Runs, Tasks}
-  alias Taiichi.Runs.{Activity, AgentInput, Artifact, Run, Operation, Worktree}
+  alias Taiichi.Runs.{Activity, AgentInput, Artifact, Operation, RepositoryRules, Run, Worktree}
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -204,13 +204,14 @@ defmodule Taiichi.Runs.Server do
   defp build_request(data, station, name) do
     agent = data.definition.agents[name]
     operations = Runs.get_run!(data.run_id).operations
+    rules = RepositoryRules.read(data.worktree_path)
 
     with {:ok, task} <- get_task(data),
          {:ok, token} <- Runs.issue_operation_token(data.operation_id) do
       {:ok,
        %Inference.Request{
          worktree_path: data.worktree_path,
-         input: AgentInput.build(data.definition, station, task, operations),
+         input: AgentInput.build(data.definition, station, task, operations, rules),
          mcp_token: token,
          model: agent.model,
          tools: agent.tools

@@ -68,7 +68,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 ## Agents at work
 
 - When a **Run** arrives at an agent **Station**, the **Agent** starts automatically. There is no limit on concurrent **Agents**.
-- An **Agent**'s input is its `description` and `prompt`, the **Station**'s `description`, the **Task**'s Markdown, and every earlier **Artifact** in the **Run**, including one explaining a **Rework**.
+- An **Agent**'s input is its `description` and `prompt`, the **Station**'s `description`, the repository's rules (`AGENTS.md` and `CLAUDE.md` at the root of the worktree, read when the **Agent** starts), the **Task**'s Markdown, and every earlier **Artifact** in the **Run**, including one explaining a **Rework**.
 - An **Agent** produces an **Artifact** explicitly, by calling a `submit_artifact` tool on Taiichi's MCP endpoint. Calling it again replaces the draft until the **Operation** completes. Its final message is not an **Artifact**.
 - An **Operation** returned to through **Rework** starts a fresh session.
 - Tool calls outside `tools` are denied, not prompted. Denials show in the **Operation**'s activity and do not stop the **Agent**.
