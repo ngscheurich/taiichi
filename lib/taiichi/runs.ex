@@ -124,6 +124,19 @@ defmodule Taiichi.Runs do
   end
 
   @doc """
+  Subscribes the caller to a Run. It receives:
+
+  - `{:activity, %Activity{}}`: the Run's Agent did something, now stored;
+  """
+  def subscribe(run_id), do: Phoenix.PubSub.subscribe(Taiichi.PubSub, topic(run_id))
+
+  @doc false
+  def broadcast(run_id, message),
+    do: Phoenix.PubSub.broadcast(Taiichi.PubSub, topic(run_id), message)
+
+  defp topic(run_id), do: "run:#{run_id}"
+
+  @doc """
   Lists the latest things the Operation's Agent did, oldest first: at most
   `:limit` (default 100), and only those before the Activity with id `:before`.
   """
@@ -186,6 +199,13 @@ defmodule Taiichi.Runs do
   `{:error, :not_active}` when the Run has no process.
   """
   def current_station(run_id), do: call(run_id, :current_station)
+
+  @doc """
+  Whether an Agent is working on the Run's open Operation. The Run's process
+  answers only after any change under way, including the start of an Agent, so
+  load the Run after asking, not before.
+  """
+  def agent_running?(run_id), do: call(run_id, :agent_running?) == {:ok, true}
 
   @doc """
   Completes the Run's open Operation, `operation_id`, as the scope's user through the

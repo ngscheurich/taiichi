@@ -51,6 +51,9 @@ defmodule Taiichi.Runs.Server do
     visited =
       MapSet.new(Repo.all(from v in Operation, where: v.run_id == ^run_id, select: v.station))
 
+    # An earlier process may have died, and its Agent with it.
+    Runs.broadcast(run_id, :run_changed)
+
     {:ok, operation.station,
      %{
        run_id: run_id,
@@ -74,6 +77,10 @@ defmodule Taiichi.Runs.Server do
 
   def handle_event({:call, from}, :current_station, station, _data) do
     {:keep_state_and_data, [{:reply, from, {:ok, station}}]}
+  end
+
+  def handle_event({:call, from}, :agent_running?, _station, data) do
+    {:keep_state_and_data, [{:reply, from, {:ok, data.agent != nil}}]}
   end
 
   def handle_event(
@@ -116,10 +123,12 @@ defmodule Taiichi.Runs.Server do
     else
       # The draft waits for an Inspection.
       true ->
+        Runs.broadcast(data.run_id, :run_changed)
         {:keep_state, data}
 
       {:error, reason} ->
         log_stopped(data, station, agent.name, reason)
+        Runs.broadcast(data.run_id, :run_changed)
         {:keep_state, data}
     end
   end
@@ -136,6 +145,7 @@ defmodule Taiichi.Runs.Server do
       {:ok, run} ->
         stop_agent(data)
         remove_worktree(data)
+        Runs.broadcast(data.run_id, :run_changed)
         {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
 
       {:error, reason} ->
@@ -226,8 +236,10 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp handle_agent_event({:activity, event}, data) do
-    if activity = Activity.from_event(event, data.agent.redact) do
-      persist(fn -> Repo.insert(%{activity | operation_id: data.operation_id}) end)
+    with %Activity{} = activity <- Activity.from_event(event, data.agent.redact),
+         activity = %{activity | operation_id: data.operation_id},
+         {:ok, activity} <- persist(fn -> Repo.insert(activity) end) do
+      Runs.broadcast(data.run_id, {:activity, activity})
     end
 
     :keep_state_and_data
@@ -267,8 +279,10 @@ defmodule Taiichi.Runs.Server do
          final? = Definition.final?(data.definition, next),
          {:ok, %{next_operation: operation}} <-
            persist_completion(data, operator, params, {disposition, next}, final?) do
+      if final?, do: remove_worktree(data)
+      Runs.broadcast(data.run_id, :run_changed)
+
       if final? do
-        remove_worktree(data)
         {:ok, next, {:stop, :normal}}
       else
         data = %{data | operation_id: operation.id, visited: MapSet.put(data.visited, next)}

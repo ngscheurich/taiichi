@@ -1,8 +1,11 @@
 defmodule TaiichiWeb.RunLive.Show do
   use TaiichiWeb, :live_view
 
+  # How much of an Agent's activity to load at a time.
+  @page 100
+
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
-  alias Taiichi.Runs.Operation
+  alias Taiichi.Runs.{Activity, Operation}
 
   @impl true
   def render(assigns) do
@@ -58,10 +61,21 @@ defmodule TaiichiWeb.RunLive.Show do
           <code id="run-worktree" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
         </p>
 
+        <p
+          :if={@agent_running?}
+          id="agent-running"
+          role="status"
+          class="mt-4 flex items-center gap-2 text-sm"
+        >
+          <span class="loading loading-dots loading-sm text-primary" aria-hidden="true"></span>
+          <span><span class="font-mono">{@current.agent}</span> is working</span>
+        </p>
+
         <.form
-          :if={@run.status == :active}
+          :if={@run.status == :active && !@agent_running?}
           for={@form}
           id="complete-operation-form"
+          phx-change="edit"
           phx-submit="complete"
           class="mt-6"
         >
@@ -86,6 +100,7 @@ defmodule TaiichiWeb.RunLive.Show do
           </fieldset>
           <.input
             field={@form[:artifact]}
+            id={"operation-artifact-#{@current.operation_id}"}
             type="textarea"
             label={
               cond do
@@ -102,6 +117,13 @@ defmodule TaiichiWeb.RunLive.Show do
           </.button>
         </.form>
       </section>
+
+      <.activity_panel
+        :if={@shown}
+        operation={@shown}
+        activities={@streams.activities}
+        earlier?={@earlier_activity_id != nil}
+      />
 
       <section class="mt-8">
         <h2 class="text-xs uppercase tracking-wide opacity-60">Operations</h2>
@@ -141,6 +163,16 @@ defmodule TaiichiWeb.RunLive.Show do
               class="operation-artifact mt-3 rounded bg-base-200 p-3"
               body={operation.artifact.body}
             />
+            <button
+              :if={operation.agent_started_at}
+              id={"show-activity-#{operation.id}"}
+              type="button"
+              phx-click={JS.push("show_activity") |> JS.focus(to: "#activity")}
+              phx-value-id={operation.id}
+              class="btn btn-ghost btn-xs mt-2"
+            >
+              Show activity
+            </button>
           </li>
         </ol>
       </section>
@@ -152,14 +184,17 @@ defmodule TaiichiWeb.RunLive.Show do
   def mount(%{"id" => id}, _session, socket) do
     run = Runs.get_run!(id)
     project = Projects.get_project!(run.project_id)
+    # Before loading anything, so that nothing falls in between.
+    if connected?(socket), do: Runs.subscribe(run.id)
     task = Tasks.get_task(project.task_dir, run.task_path)
     title = Tasks.title(task, run.task_path)
 
     {:ok,
      socket
      |> assign(:page_title, title)
-     |> assign(title: title, project: project, task: task)
-     |> assign_run(run)}
+     |> assign(title: title, project: project, task: task, run: run)
+     |> assign(shown: nil, following?: true)
+     |> load_run()}
   end
 
   @impl true
@@ -180,19 +215,19 @@ defmodule TaiichiWeb.RunLive.Show do
 
     case result do
       {:ok, _station} ->
-        {:noreply, socket |> clear_flash() |> assign_run(Runs.get_run!(run.id))}
+        {:noreply, socket |> clear_flash() |> load_run()}
 
       {:error, :not_active} ->
         {:noreply,
          socket
          |> put_flash(:error, "This Run is no longer active.")
-         |> assign_run(Runs.get_run!(run.id))}
+         |> load_run()}
 
       {:error, :stale_operation} ->
         {:noreply,
          socket
          |> put_flash(:error, "This Operation was completed elsewhere. Showing the latest.")
-         |> assign_run(Runs.get_run!(run.id))}
+         |> load_run()}
 
       {:error, reason} ->
         {:noreply,
@@ -200,6 +235,40 @@ defmodule TaiichiWeb.RunLive.Show do
          |> put_flash(:error, error_message(reason))
          |> assign(:form, to_form(params, as: :operation))}
     end
+  end
+
+  # Keeps what is typed, so that a live update does not render over it.
+  def handle_event("edit", %{"operation" => params}, socket) do
+    if params["operation_id"] == to_string(socket.assigns.current.operation_id),
+      do: {:noreply, assign(socket, :form, to_form(params, as: :operation))},
+      else: {:noreply, socket}
+  end
+
+  def handle_event("show_activity", %{"id" => id}, socket) do
+    operations = Enum.filter(socket.assigns.run.operations, & &1.agent_started_at)
+
+    case Enum.find(operations, &(to_string(&1.id) == id)) do
+      nil ->
+        {:noreply, socket}
+
+      # Choosing the latest one goes back to following the Run.
+      operation ->
+        {:noreply,
+         socket
+         |> assign(:following?, operation == List.last(operations))
+         |> show_activity(operation)}
+    end
+  end
+
+  def handle_event("show_earlier_activity", _params, socket) do
+    %{shown: shown, earlier_activity_id: before} = socket.assigns
+    activities = Runs.list_activities(shown.id, limit: @page, before: before)
+
+    {:noreply,
+     socket
+     |> assign(:earlier_activity_id, earlier_id(activities))
+     # Each is inserted at the top in turn, so the latest goes first.
+     |> stream(:activities, Enum.reverse(activities), at: 0)}
   end
 
   def handle_event("scrap", _params, socket) do
@@ -213,7 +282,91 @@ defmodule TaiichiWeb.RunLive.Show do
     {:noreply,
      socket
      |> put_flash(kind, message)
-     |> assign_run(Runs.get_run!(socket.assigns.run.id))}
+     |> load_run()}
+  end
+
+  @impl true
+  def handle_info({:activity, activity}, socket) do
+    %{shown: shown, last_activity_id: last_id} = socket.assigns
+
+    # Activity stored before the list was loaded is already in it.
+    if shown && activity.operation_id == shown.id && activity.id > last_id do
+      {:noreply,
+       socket
+       |> assign(:last_activity_id, activity.id)
+       |> stream_insert(:activities, activity)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(:run_changed, socket), do: {:noreply, load_run(socket)}
+
+  attr :operation, Operation, required: true
+  attr :activities, :any, required: true, doc: "the stream"
+  attr :earlier?, :boolean, required: true, doc: "whether some is not shown yet"
+
+  # The reversed column keeps the list scrolled to its end as it grows, unless
+  # the person has scrolled up.
+  defp activity_panel(assigns) do
+    ~H"""
+    <section id="activity" tabindex="-1" class="mt-8 scroll-mt-4 outline-none">
+      <h2 class="text-xs uppercase tracking-wide opacity-60">
+        Agent activity · <span id="activity-station" class="font-mono">{@operation.station}</span>
+      </h2>
+      <div class="mt-3 flex max-h-[32rem] flex-col-reverse overflow-y-auto rounded-box border border-base-300 p-4">
+        <ol id="activity-list" phx-update="stream" class="space-y-3">
+          <li id="activity-empty" class="hidden text-sm opacity-60 only:block">No activity.</li>
+          <li :for={{id, activity} <- @activities} id={id} class={"activity-#{activity.kind}"}>
+            <.activity activity={activity} />
+          </li>
+        </ol>
+        <button
+          :if={@earlier?}
+          id="show-earlier-activity"
+          type="button"
+          phx-click="show_earlier_activity"
+          class="btn btn-ghost btn-xs mb-3 shrink-0 self-center"
+        >
+          Show earlier
+        </button>
+      </div>
+    </section>
+    """
+  end
+
+  attr :activity, Activity, required: true
+
+  # Agents write these, so they are only ever shown as plain text.
+  defp activity(%{activity: %{kind: :message}} = assigns) do
+    ~H"""
+    <p class="whitespace-pre-wrap break-words text-sm" phx-no-format>{@activity.body}</p>
+    """
+  end
+
+  defp activity(%{activity: %{kind: :tool_call}} = assigns) do
+    ~H"""
+    <details class="text-xs">
+      <summary class="cursor-pointer truncate font-mono opacity-70 transition-opacity hover:opacity-100">
+        <span class="font-semibold">{@activity.tool}</span>
+        {String.slice(@activity.body, 0, 200)}
+      </summary>
+      <pre
+        class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-base-200 p-2"
+        phx-no-format
+      >{@activity.body}</pre>
+    </details>
+    """
+  end
+
+  defp activity(%{activity: %{kind: :denied}} = assigns) do
+    ~H"""
+    <div class="rounded border-l-2 border-warning bg-warning/10 p-2 text-xs">
+      <span class="badge badge-warning badge-sm">Denied</span>
+      <span class="font-mono font-semibold">{@activity.tool}</span>
+      <p class="mt-1 whitespace-pre-wrap break-words" phx-no-format>{@activity.body}</p>
+    </div>
+    """
   end
 
   attr :body, :string, required: true
@@ -250,14 +403,56 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
-  defp assign_run(socket, run) do
+  # Loads the Run and shows it, whatever changed. `agent_running?/1` comes first:
+  # it waits for a change under way, which the Run then includes.
+  defp load_run(socket) do
+    agent_running? = Runs.agent_running?(socket.assigns.run.id)
+    run = Runs.get_run!(socket.assigns.run.id)
+    current = Runs.current_step(run)
+
+    # What was typed for one Operation is not meant for the next.
+    form =
+      if socket.assigns[:current][:operation_id] == current.operation_id,
+        do: socket.assigns.form,
+        else: to_form(%{"artifact" => "", "disposition" => nil}, as: :operation)
+
     socket
     |> assign(
       run: run,
-      current: Runs.current_step(run),
+      agent_running?: agent_running?,
+      current: current,
+      form: form,
       rework_ids: Runs.rework_operation_ids(run)
     )
-    |> assign(:form, to_form(%{"artifact" => "", "disposition" => nil}, as: :operation))
     |> stream(:operations, run.operations, reset: true)
+    |> follow_activity()
   end
+
+  # Moves on to the latest Operation that had an Agent, unless the person chose
+  # an earlier one.
+  defp follow_activity(%{assigns: %{following?: false}} = socket), do: socket
+
+  defp follow_activity(%{assigns: %{run: run}} = socket) do
+    show_activity(socket, Enum.find(Enum.reverse(run.operations), & &1.agent_started_at))
+  end
+
+  # Shows the activity of `operation`, or of none. What is already shown stays:
+  # new activity reaches it one by one.
+  defp show_activity(%{assigns: %{shown: %{id: id}}} = socket, %{id: id}), do: socket
+
+  defp show_activity(socket, operation) do
+    activities = if operation, do: Runs.list_activities(operation.id, limit: @page), else: []
+
+    socket
+    |> assign(
+      shown: operation,
+      last_activity_id: if(activities == [], do: 0, else: List.last(activities).id),
+      earlier_activity_id: earlier_id(activities)
+    )
+    |> stream(:activities, activities, reset: true)
+  end
+
+  # Where to go on loading earlier activity, or nil when a page was not full.
+  defp earlier_id(activities) when length(activities) == @page, do: hd(activities).id
+  defp earlier_id(_activities), do: nil
 end

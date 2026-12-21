@@ -235,11 +235,15 @@ defmodule TaiichiWeb.RunLiveTest do
       run: run
     } do
       {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      [plan] = Runs.get_run!(run.id).operations
 
       elsewhere = Taiichi.AccountsFixtures.user_scope_fixture()
       {:ok, "implement"} = Taiichi.DataCase.complete_open_operation(elsewhere, run.id, %{})
 
-      complete(view, %{artifact: "Stale plan"})
+      # Sent before the page showed that the Run had moved on.
+      view
+      |> form("#complete-operation-form", operation: %{artifact: "Stale plan"})
+      |> render_submit(%{operation: %{operation_id: plan.id}})
 
       assert has_element?(view, "#flash-error")
       assert has_element?(view, "#run-station", "implement")
@@ -351,7 +355,7 @@ defmodule TaiichiWeb.RunLiveTest do
       refute has_element?(view, "#run-worktree")
     end
 
-    test "refuses completion while the Agent runs, then names it as Operator", %{
+    test "names the Agent as Operator", %{
       conn: conn,
       project: project,
       mixed: mixed,
@@ -368,11 +372,7 @@ defmodule TaiichiWeb.RunLiveTest do
       view |> form("#complete-operation-form") |> render_submit()
       assert_receive {:agent_started, agent, _request}
 
-      view |> form("#complete-operation-form") |> render_submit()
-      assert has_element?(view, "#flash-error", "Agent is still working")
-
       Taiichi.FakeInference.succeed(agent)
-      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
       [_check, build, _done] = Runs.get_run!(run.id).operations
       assert has_element?(view, "#operations-#{build.id} .operation-operator", "builder")
     end
