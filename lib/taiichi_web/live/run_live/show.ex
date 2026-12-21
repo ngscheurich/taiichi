@@ -52,6 +52,12 @@ defmodule TaiichiWeb.RunLive.Show do
         <p :if={@current.description} id="run-station-description" class="mt-2 text-sm">
           {@current.description}
         </p>
+        <p :if={@run.worktree_path} class="mt-3 text-sm">
+          Branch
+          <code id="run-branch" class="select-all break-all font-mono text-xs">{Worktree.branch(
+            @run.id
+          )}</code>
+        </p>
         <p
           :if={@run.status == :active && @run.worktree_path && is_nil(@current.agent)}
           class="mt-3 text-sm"

@@ -55,6 +55,17 @@ defmodule TaiichiWeb.RunLiveActivityTest do
     end
   end
 
+  test "names the Run's branch, also once its worktree is gone", context do
+    %{conn: conn, run: run, scope: scope} = context
+    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+    assert has_element?(view, "#run-branch", "taiichi/run-#{run.id}")
+
+    {:ok, _run} = Runs.scrap_run(scope, run.id)
+    refute File.exists?(run.worktree_path)
+    assert has_element?(view, "#run-status", "scrapped")
+    assert has_element?(view, "#run-branch", "taiichi/run-#{run.id}")
+  end
+
   test "shows whatever an Agent writes as text, never as HTML", context do
     %{conn: conn, run: run, agent: agent} = context
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")

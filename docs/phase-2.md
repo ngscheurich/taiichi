@@ -139,6 +139,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 1. Projects: `repo_dir` on create and edit.
 2. Run:
+   - the branch, which holds the result once the **Run** has completed;
    - live **Agent** activity, with **Stop**;
    - the **Inspection** panel, showing the draft, the diff and its actions;
    - the **Andon** panel, showing its cause and actions;
