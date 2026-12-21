@@ -246,13 +246,13 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  def handle_event({:call, from}, {:retry_agent, andon_id, how, note}, station, data) do
+  def handle_event({:call, from}, {:retry_agent, user, andon_id, how, note}, station, data) do
     name = Definition.agent(data.definition, station)
 
     # An Andon is retried once, so a second request finds another one or none.
     with %Andon{id: ^andon_id} = andon <- open_andon(data),
          {:ok, session} <- session_to_retry(data, how),
-         {:ok, _} <- persist_retry(data, andon, how, note) do
+         {:ok, _} <- persist_retry(data, andon, user, how, note) do
       # Whoever loads the Run now first waits for the Agent to have started.
       Runs.broadcast(data.run_id, :run_changed)
       feedback = last_feedback(data)
@@ -604,15 +604,16 @@ defmodule Taiichi.Runs.Server do
   # In one step, so that the Operation never looks like one that waits for an
   # Inspection. A fresh session does not know the earlier one's draft, which
   # could otherwise pass for its own.
-  defp persist_retry(data, andon, how, note) do
+  defp persist_retry(data, andon, user, how, note) do
     now = DateTime.utc_now(:second)
     started = [agent_started_at: now, agent_ended_at: nil, resume_count: 0]
     cost = Repo.get!(Operation, data.operation_id).cost_usd || 0.0
+    retried = [retried_at: now, retried_by_id: user.id, note: note]
     fresh = [session_id: nil, draft: nil, earlier_cost_usd: cost]
     started = if how == :fresh, do: fresh ++ started, else: started
 
     Multi.new()
-    |> Multi.update(:andon, Ecto.Changeset.change(andon, retried_at: now, note: note))
+    |> Multi.update(:andon, Ecto.Changeset.change(andon, retried))
     |> Multi.update_all(:operation, open_operation(data), set: started)
     |> then(&persist(fn -> Repo.transaction(&1) end))
   end

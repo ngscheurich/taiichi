@@ -253,13 +253,13 @@ defmodule Taiichi.Runs do
   end
 
   @doc """
-  Scraps an active Run. Its process persists the new status, stops a running
+  Scraps an active Run, for the scope's user, who is not recorded. Its process persists the new status, stops a running
   Agent, removes the worktree (discarding uncommitted changes, keeping the branch), replies, then
   stops. Returns `{:error, {:agent_left_running, os_pids}}` while something of an
   earlier Agent still runs, `{:error, {:off_branch, branch, commit}}` when removing the
   worktree would lose commits, and `{:error, :not_active}` when the Run has no process.
   """
-  def scrap_run(run_id), do: call(run_id, :scrap)
+  def scrap_run(%Scope{}, run_id), do: call(run_id, :scrap)
 
   @doc """
   Asks the Run's process for its current Station. Returns `{:ok, station}`, or
@@ -286,7 +286,7 @@ defmodule Taiichi.Runs do
 
   @doc """
   Retries the Agent stopped by the Andon `andon_id`, in the same Operation and
-  worktree. `:resume` continues its session, with an optional `note` as part of
+  worktree, as the scope's user, whom the Andon records. `:resume` continues its session, with an optional `note` as part of
   the next message. `:fresh` starts a new session, without the draft the earlier
   one submitted; it takes no note.
 
@@ -295,9 +295,10 @@ defmodule Taiichi.Runs do
   Andon no longer stops the Run, such as after another retry, `{:error, :no_session}`
   when there is none to resume, and `{:error, :not_active}` when the Run has no process.
   """
-  def retry_agent(run_id, andon_id, how, note \\ nil) when how in [:resume, :fresh] do
+  def retry_agent(%Scope{user: user}, run_id, andon_id, how, note \\ nil)
+      when how in [:resume, :fresh] do
     note = if how == :resume and String.trim(note || "") != "", do: note
-    call(run_id, {:retry_agent, andon_id, how, note})
+    call(run_id, {:retry_agent, user, andon_id, how, note})
   end
 
   @doc """

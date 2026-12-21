@@ -180,7 +180,7 @@ defmodule Taiichi.Runs.AgentTest do
     assert_receive {:agent_started, agent, _request}
     ref = Process.monitor(agent)
 
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(context.scope, run.id)
 
     assert_received {:DOWN, ^ref, :process, ^agent, _reason}
     refute File.exists?(run.worktree_path)

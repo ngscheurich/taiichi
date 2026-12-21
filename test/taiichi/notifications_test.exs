@@ -181,7 +181,7 @@ defmodule Taiichi.NotificationsTest do
                "Task: Fix the login\nProject: Website"
 
     # A retry stops nothing; what goes wrong next is another Andon.
-    :ok = Runs.retry_agent(run.id, current(run).andon.id, :fresh)
+    :ok = Runs.retry_agent(context.scope, run.id, current(run).andon.id, :fresh)
     assert messages(run) == []
     assert_receive {:agent_started, agent, _request}
     long = String.duplicate("&", 10_000)
@@ -220,7 +220,7 @@ defmodule Taiichi.NotificationsTest do
     assert messages(run) == []
     assert messages(other) == []
 
-    {:ok, _} = Runs.scrap_run(other.id)
+    {:ok, _} = Runs.scrap_run(context.scope, other.id)
     assert messages(other) == []
 
     # At an open Andon.

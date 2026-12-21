@@ -117,7 +117,7 @@ defmodule Taiichi.Runs.WorktreeTest do
     # The Project may lose its repo_dir while the Run is active.
     {:ok, _} = Projects.update_project(project, %{repo_dir: ""})
 
-    {:ok, _} = Runs.scrap_run(run.id)
+    {:ok, _} = Runs.scrap_run(context.scope, run.id)
 
     refute File.exists?(run.worktree_path)
     assert git!(repo, ["branch", "--list", branch(run)]) =~ branch(run)
@@ -152,7 +152,7 @@ defmodule Taiichi.Runs.WorktreeTest do
                complete_open_operation(scope, run.id, %{})
 
       assert branch == branch(run)
-      assert {:error, {:off_branch, ^branch, _where}} = Runs.scrap_run(run.id)
+      assert {:error, {:off_branch, ^branch, _where}} = Runs.scrap_run(context.scope, run.id)
       assert Runs.current_station(run.id) == {:ok, "plan"}
       assert File.exists?(Path.join(path, "work.txt"))
 
@@ -201,7 +201,7 @@ defmodule Taiichi.Runs.WorktreeTest do
     crash_while_starting(context)
     assert [run] = Runs.list_runs(context.project, "fix.md")
     refute run.status == :active
-    assert Runs.scrap_run(run.id) == {:error, :not_active}
+    assert Runs.scrap_run(context.scope, run.id) == {:error, :not_active}
 
     Runs.rebuild_runs()
 

@@ -111,9 +111,9 @@ defmodule TaiichiWeb.RunLiveActivityTest do
     refute has_element?(view, "#scrap-run")
   end
 
-  test "a Run scrapped elsewhere shows it", %{conn: conn, run: run} do
+  test "a Run scrapped elsewhere shows it", %{conn: conn, run: run, scope: scope} do
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
-    {:ok, _run} = Runs.scrap_run(run.id)
+    {:ok, _run} = Runs.scrap_run(scope, run.id)
     assert has_element?(view, "#run-status", "scrapped")
   end
 

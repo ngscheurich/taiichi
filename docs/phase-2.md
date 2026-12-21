@@ -110,7 +110,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
   - **retry fresh**, starting a new session in the same **Operation** and worktree. The worktree is left as it is. The draft is discarded: the new session does not know of it, so it could pass for the new session's work;
   - complete the **Operation** themselves, starting from the draft, which the page shows;
   - scrap the **Run**.
-- An **Andon** and its cause are stored, so a stopped **Run** is still stopped after a restart. Taiichi keeps trying to store one when the database fails; until then nobody can complete the **Operation**. **Stop** records who pressed it, and wins over a normal end that Taiichi has not handled yet.
+- An **Andon** and its cause are stored, so a stopped **Run** is still stopped after a restart. Taiichi keeps trying to store one when the database fails; until then nobody can complete the **Operation**. **Stop** records who pressed it, a retry who asked for it. **Stop** wins over a normal end that Taiichi has not handled yet.
 - **Runs** have no failed status; a stopped **Run** stays active.
 
 ## Engine

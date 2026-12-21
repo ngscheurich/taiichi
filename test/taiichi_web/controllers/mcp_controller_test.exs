@@ -86,8 +86,13 @@ defmodule TaiichiWeb.MCPControllerTest do
     assert [%{draft: "# Plan"}, %{draft: nil}] = Runs.get_run!(run.id).operations
   end
 
-  test "refuses the token once its Run is scrapped", %{conn: conn, run: run, token: token} do
-    {:ok, _run} = Runs.scrap_run(run.id)
+  test "refuses the token once its Run is scrapped", %{
+    conn: conn,
+    scope: scope,
+    run: run,
+    token: token
+  } do
+    {:ok, _run} = Runs.scrap_run(scope, run.id)
 
     assert conn |> submit(token, "# Late") |> json_response(401)
     assert open_operation(run).draft == nil

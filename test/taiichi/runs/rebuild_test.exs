@@ -39,7 +39,7 @@ defmodule Taiichi.Runs.RebuildTest do
     {:ok, active} = Runs.start_run(scope, p, "a.md", f)
     {:ok, scrapped} = Runs.start_run(scope, p, "b.md", f)
     {:ok, completed} = Runs.start_run(scope, p, "c.md", f)
-    {:ok, _} = Runs.scrap_run(scrapped.id)
+    {:ok, _} = Runs.scrap_run(scope, scrapped.id)
     {:ok, _} = complete_open_operation(scope, completed.id, %{})
     {:ok, "done"} = complete_open_operation(scope, completed.id, %{})
 
@@ -76,7 +76,7 @@ defmodule Taiichi.Runs.RebuildTest do
 
     restart()
 
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(scope, run.id)
     assert Runs.whereis(run.id) == nil
   end
 

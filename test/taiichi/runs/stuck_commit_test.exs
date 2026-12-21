@@ -119,7 +119,7 @@ defmodule Taiichi.Runs.StuckCommitTest do
     pid = started.()
 
     refute Runs.agent_running?(run.id)
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(scope, run.id)
     assert {:error, _reason} = Task.await(completion)
     refute os_alive?(pid)
     refute File.exists?(run.worktree_path)

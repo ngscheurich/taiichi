@@ -341,7 +341,7 @@ defmodule TaiichiWeb.RunLive.Show do
 
   def handle_event("scrap", _params, socket) do
     {kind, message} =
-      case Runs.scrap_run(socket.assigns.run.id) do
+      case Runs.scrap_run(socket.assigns.current_scope, socket.assigns.run.id) do
         {:ok, _} -> {:info, "Run scrapped"}
         {:error, :not_active} -> {:error, "This Run is not active"}
         {:error, {:agent_left_running, _} = reason} -> {:error, error_message(reason)}
@@ -422,7 +422,9 @@ defmodule TaiichiWeb.RunLive.Show do
   end
 
   defp retry(socket, andon_id, how, note) do
-    case Runs.retry_agent(socket.assigns.run.id, parse_id(andon_id), how, note) do
+    %{run: run, current_scope: scope} = socket.assigns
+
+    case Runs.retry_agent(scope, run.id, parse_id(andon_id), how, note) do
       :ok ->
         {:noreply, socket |> clear_flash() |> load_run()}
 

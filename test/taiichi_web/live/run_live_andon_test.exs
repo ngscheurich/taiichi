@@ -224,7 +224,7 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     %{view: view, run: run, scope: scope} = context
     stop_with_session(context)
     andon_id = Runs.current_step(Runs.get_run!(run.id)).andon.id
-    :ok = Runs.retry_agent(run.id, andon_id, :resume)
+    :ok = Runs.retry_agent(scope, run.id, andon_id, :resume)
     assert_receive {:agent_started, agent, _request}
 
     render_click(view, "retry_fresh", %{"andon-id" => to_string(andon_id)})

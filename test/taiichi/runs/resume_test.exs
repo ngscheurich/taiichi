@@ -118,7 +118,7 @@ defmodule Taiichi.Runs.ResumeTest do
     assert andon(run).cause =~ "resumed 2 times"
     refute_received {:agent_started, _, _}
 
-    :ok = Runs.retry_agent(run.id, andon(run).id, :resume)
+    :ok = Runs.retry_agent(context.scope, run.id, andon(run).id, :resume)
     assert_receive {:agent_started, _agent, _request}
     restart()
     assert_receive {:agent_started, _agent, %{resume: "session-1"}}
@@ -130,7 +130,7 @@ defmodule Taiichi.Runs.ResumeTest do
     %{run: run, agent: agent} = context
     FakeInference.emit(agent, {:session, "session-1"})
     FakeInference.finish(agent, {:shutdown, :boom})
-    :ok = Runs.retry_agent(run.id, andon(run).id, :resume, "Mind the tests")
+    :ok = Runs.retry_agent(context.scope, run.id, andon(run).id, :resume, "Mind the tests")
     assert_receive {:agent_started, _agent, _request}
 
     restart()

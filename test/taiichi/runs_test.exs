@@ -429,7 +429,7 @@ defmodule Taiichi.RunsTest do
     end
   end
 
-  test "scrap_run/1 persists the scrapped status and stops the Run's process", %{
+  test "scrap_run/2 persists the scrapped status and stops the Run's process", %{
     factory: factory,
     project: project,
     scope: scope
@@ -438,7 +438,7 @@ defmodule Taiichi.RunsTest do
     pid = Runs.whereis(run.id)
     ref = Process.monitor(pid)
 
-    assert {:ok, %Run{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %Run{status: :scrapped}} = Runs.scrap_run(scope, run.id)
 
     assert Runs.get_run!(run.id).status == :scrapped
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
@@ -451,9 +451,9 @@ defmodule Taiichi.RunsTest do
     scope: scope
   } do
     {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    {:ok, _} = Runs.scrap_run(run.id)
+    {:ok, _} = Runs.scrap_run(scope, run.id)
 
-    assert Runs.scrap_run(run.id) == {:error, :not_active}
+    assert Runs.scrap_run(scope, run.id) == {:error, :not_active}
     assert Runs.current_station(run.id) == {:error, :not_active}
 
     assert complete_open_operation(Taiichi.AccountsFixtures.user_scope_fixture(), run.id, %{}) ==

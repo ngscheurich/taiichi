@@ -327,7 +327,7 @@ defmodule Taiichi.Runs.InspectionTest do
     FakeInference.finish(agent, {:shutdown, :boom})
 
     assert %{andon: %{id: andon_id}, inspection: nil} = current(run)
-    assert Runs.retry_agent(run.id, andon_id, :resume, "Try again") == :ok
+    assert Runs.retry_agent(context.scope, run.id, andon_id, :resume, "Try again") == :ok
 
     assert_receive {:agent_started, agent, %{resume: "session-1"} = request}
     assert request.input =~ "Mind the tests"
@@ -342,7 +342,7 @@ defmodule Taiichi.Runs.InspectionTest do
     %{run: run} = context
     %{agent: agent} = request_changes(context)
     FakeInference.finish(agent, {:shutdown, :session_not_found})
-    :ok = Runs.retry_agent(run.id, current(run).andon.id, :fresh)
+    :ok = Runs.retry_agent(context.scope, run.id, current(run).andon.id, :fresh)
 
     assert_receive {:agent_started, agent, %{resume: nil} = request}
     assert request.input =~ "Fix the login"
@@ -370,7 +370,7 @@ defmodule Taiichi.Runs.InspectionTest do
     %{run: run} = context
     waiting = finish(context)
 
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(context.scope, run.id)
 
     assert inspection(run) == nil
     assert decide(context, waiting, {:approve, nil}) == {:error, :not_active}

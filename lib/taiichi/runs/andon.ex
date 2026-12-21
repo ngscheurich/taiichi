@@ -3,8 +3,8 @@ defmodule Taiichi.Runs.Andon do
   A stop of a Run because the Agent of its open Operation could not complete it.
   An Operation has one Andon for each time its Agent stopped.
 
-  An Andon is open until its Agent is retried (`retried_at`, with the person's
-  `note`), its Operation completes or its Run is scrapped. `stopped_by` is the
+  An Andon is open until its Agent is retried (`retried_at`, by `retried_by`, with
+  their `note`), its Operation completes or its Run is scrapped. `stopped_by` is the
   person who pressed Stop, or nil when the Agent stopped by itself.
 
   `cause` may quote the Agent or its provider, so show it as plain text.
@@ -23,6 +23,7 @@ defmodule Taiichi.Runs.Andon do
 
     belongs_to :operation, Taiichi.Runs.Operation
     belongs_to :stopped_by, Taiichi.Accounts.User
+    belongs_to :retried_by, Taiichi.Accounts.User
 
     timestamps(type: :utc_datetime, updated_at: false)
   end

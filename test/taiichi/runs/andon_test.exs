@@ -121,7 +121,7 @@ defmodule Taiichi.Runs.AndonTest do
     left_running = {:error, {:agent_left_running, ["4242"]}}
     mine = %{"artifact" => "Mine"}
     assert complete_open_operation(context.scope, run.id, mine) == left_running
-    assert Runs.scrap_run(run.id) == left_running
+    assert Runs.scrap_run(context.scope, run.id) == left_running
     assert andon(run) == andon
     assert File.dir?(run.worktree_path)
 
@@ -131,7 +131,7 @@ defmodule Taiichi.Runs.AndonTest do
 
     # What the Agent could not be stopped from doing keeps its worktree.
     FakeInference.leave_running("4242")
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(context.scope, run.id)
     assert File.dir?(run.worktree_path)
   end
 
@@ -174,7 +174,7 @@ defmodule Taiichi.Runs.AndonTest do
       FakeInference.emit(agent, report.(reported))
       FakeInference.finish(agent)
       assert cost.() == total
-      :ok = Runs.retry_agent(run.id, andon(run).id, how)
+      :ok = Runs.retry_agent(context.scope, run.id, andon(run).id, how)
       assert cost.() == total
     end
   end
@@ -357,7 +357,10 @@ defmodule Taiichi.Runs.AndonTest do
     run = stopped_run(context)
     id = open_operation_id(run)
 
-    assert Runs.retry_agent(run.id, andon(run).id, :resume, "Mind the tests") == :ok
+    # Not the person who pressed Stop.
+    scope = Taiichi.AccountsFixtures.user_scope_fixture()
+
+    assert Runs.retry_agent(scope, run.id, andon(run).id, :resume, "Mind the tests") == :ok
 
     assert_receive {:agent_started, agent, request}
     assert request.resume == "session-1"
@@ -370,12 +373,14 @@ defmodule Taiichi.Runs.AndonTest do
     FakeInference.succeed(agent)
     assert [plan, %{station: "implement"}] = Runs.get_run!(run.id).operations
     assert %{id: ^id, operator_agent: "planner", artifact: %{body: "Half a plan"}} = plan
-    assert [%{note: "Mind the tests", retried_at: %DateTime{}}] = plan.andons
+    assert [%{note: "Mind the tests", retried_at: %DateTime{}} = andon] = plan.andons
+    assert andon.stopped_by_id == context.scope.user.id
+    assert andon.retried_by_id == scope.user.id
   end
 
   test "retry needs no note", context do
     run = stopped_run(context)
-    assert Runs.retry_agent(run.id, andon(run).id, :resume, " ") == :ok
+    assert Runs.retry_agent(context.scope, run.id, andon(run).id, :resume, " ") == :ok
     assert_receive {:agent_started, _agent, %{resume: "session-1", input: input}}
     assert input =~ "Continue"
     refute input =~ "note"
@@ -386,13 +391,14 @@ defmodule Taiichi.Runs.AndonTest do
     left = Path.join(run.worktree_path, "left.txt")
     File.write!(left, "by the first attempt")
 
-    assert Runs.retry_agent(run.id, andon(run).id, :fresh) == :ok
+    assert Runs.retry_agent(context.scope, run.id, andon(run).id, :fresh) == :ok
 
     assert_receive {:agent_started, agent, request}
     assert request.resume == nil
     assert request.input =~ "Fix the login"
     assert File.read!(left) == "by the first attempt"
-    assert [%{session_id: nil, draft: nil}] = Runs.get_run!(run.id).operations
+    assert [%{session_id: nil, draft: nil, andons: [andon]}] = Runs.get_run!(run.id).operations
+    assert andon.retried_by_id == context.scope.user.id
 
     # So the old draft cannot pass for the new attempt's Artifact.
     FakeInference.succeed(agent)
@@ -405,21 +411,25 @@ defmodule Taiichi.Runs.AndonTest do
     FakeInference.finish(agent, {:shutdown, :boom})
     andon = andon(run)
 
-    assert Runs.retry_agent(run.id, andon.id, :resume, "Go on") == {:error, :no_session}
+    assert Runs.retry_agent(context.scope, run.id, andon.id, :resume, "Go on") ==
+             {:error, :no_session}
+
     assert andon(run) == andon
-    assert Runs.retry_agent(run.id, andon.id, :fresh) == :ok
+    assert Runs.retry_agent(context.scope, run.id, andon.id, :fresh) == :ok
     assert_receive {:agent_started, _agent, %{resume: nil}}
   end
 
   test "a session the provider no longer has cannot be retried again", context do
     run = stopped_run(context)
-    :ok = Runs.retry_agent(run.id, andon(run).id, :resume)
+    :ok = Runs.retry_agent(context.scope, run.id, andon(run).id, :resume)
     assert_receive {:agent_started, agent, _request}
     FakeInference.finish(agent, {:shutdown, :session_not_found})
 
     assert andon(run)
     assert Runs.current_step(Runs.get_run!(run.id)).session_id == nil
-    assert Runs.retry_agent(run.id, andon(run).id, :resume) == {:error, :no_session}
+
+    assert Runs.retry_agent(context.scope, run.id, andon(run).id, :resume) ==
+             {:error, :no_session}
   end
 
   test "retries at the same time, or of an earlier Andon, start one Agent", context do
@@ -428,7 +438,7 @@ defmodule Taiichi.Runs.AndonTest do
 
     results =
       [:resume, :fresh]
-      |> Enum.map(&Task.async(fn -> Runs.retry_agent(run.id, first.id, &1) end))
+      |> Enum.map(&Task.async(fn -> Runs.retry_agent(context.scope, run.id, first.id, &1) end))
       |> Task.await_many()
 
     assert Enum.sort(results) == [:ok, {:error, :stale_andon}]
@@ -438,7 +448,7 @@ defmodule Taiichi.Runs.AndonTest do
     FakeInference.finish(agent, {:shutdown, :boom})
     second = andon(run)
     assert second.id != first.id
-    assert Runs.retry_agent(run.id, first.id, :fresh) == {:error, :stale_andon}
+    assert Runs.retry_agent(context.scope, run.id, first.id, :fresh) == {:error, :stale_andon}
     refute_received {:agent_started, _, _}
     assert andon(run) == second
   end
@@ -447,7 +457,7 @@ defmodule Taiichi.Runs.AndonTest do
     run = stopped_run(context)
     FakeInference.break(fn -> {:error, :enoent} end)
 
-    assert Runs.retry_agent(run.id, andon(run).id, :resume) == :ok
+    assert Runs.retry_agent(context.scope, run.id, andon(run).id, :resume) == :ok
     assert andon(run).cause =~ "enoent"
   end
 
@@ -469,7 +479,7 @@ defmodule Taiichi.Runs.AndonTest do
     assert andon(run) == nil
 
     assert_receive {:agent_started, _builder, _request}
-    assert Runs.retry_agent(run.id, andon.id, :fresh) == {:error, :stale_andon}
+    assert Runs.retry_agent(context.scope, run.id, andon.id, :fresh) == {:error, :stale_andon}
     refute_received {:agent_started, _, _}
   end
 
@@ -477,10 +487,10 @@ defmodule Taiichi.Runs.AndonTest do
     run = stopped_run(context)
     andon = andon(run)
 
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(context.scope, run.id)
 
     refute File.exists?(run.worktree_path)
     assert andon(run) == nil
-    assert Runs.retry_agent(run.id, andon.id, :fresh) == {:error, :not_active}
+    assert Runs.retry_agent(context.scope, run.id, andon.id, :fresh) == {:error, :not_active}
   end
 end
