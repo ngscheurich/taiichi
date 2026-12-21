@@ -11,10 +11,7 @@ defmodule Taiichi.Runs.Andon do
   """
   use Ecto.Schema
 
-  alias Taiichi.Runs.Worktree
-
-  # Characters of a cause to keep.
-  @max_length 10_000
+  alias Taiichi.Runs.{Excerpt, Worktree}
 
   schema "andons" do
     field :cause, :string
@@ -34,7 +31,7 @@ defmodule Taiichi.Runs.Andon do
   """
   def cause(reason, provider, redact) do
     # Redacted before it is cut, so that no part of a secret is left.
-    reason |> describe(provider) |> String.replace_invalid() |> redact.() |> cut()
+    reason |> describe(provider) |> String.replace_invalid() |> redact.() |> Excerpt.cut()
   end
 
   defp describe({:stopped, user}, _provider), do: "Stopped by #{user.email}."
@@ -97,11 +94,4 @@ defmodule Taiichi.Runs.Andon do
 
   defp with_detail(text, detail) when detail in [nil, ""], do: text
   defp with_detail(text, detail), do: "#{text}\n\n#{detail}"
-
-  defp cut(cause) do
-    case String.split_at(cause, @max_length) do
-      {cause, ""} -> cause
-      {kept, rest} -> kept <> "\n[#{String.length(rest)} more characters not kept]"
-    end
-  end
 end

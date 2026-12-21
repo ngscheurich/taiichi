@@ -9,8 +9,7 @@ defmodule Taiichi.Runs.Activity do
   """
   use Ecto.Schema
 
-  # Characters of a body to keep. An Agent that writes a file sends all of it.
-  @max_length 10_000
+  alias Taiichi.Runs.Excerpt
 
   schema "activities" do
     field :kind, Ecto.Enum, values: [:message, :tool_call, :denied]
@@ -37,13 +36,6 @@ defmodule Taiichi.Runs.Activity do
   def from_event({:tool_result, _result}, _redact), do: nil
 
   defp build(kind, tool, body, redact) do
-    %__MODULE__{kind: kind, tool: tool && redact.(tool), body: body |> redact.() |> cut()}
-  end
-
-  defp cut(body) do
-    case String.split_at(body, @max_length) do
-      {body, ""} -> body
-      {kept, rest} -> kept <> "\n[#{String.length(rest)} more characters not kept]"
-    end
+    %__MODULE__{kind: kind, tool: tool && redact.(tool), body: body |> redact.() |> Excerpt.cut()}
   end
 end
