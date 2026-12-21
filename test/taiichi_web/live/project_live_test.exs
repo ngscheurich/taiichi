@@ -38,6 +38,26 @@ defmodule TaiichiWeb.ProjectLiveTest do
     assert has_element?(view, "#projects-#{project.id}", "Simple")
   end
 
+  test "the Factory badge links to the Project's default Factory", %{
+    conn: conn,
+    factory: factory
+  } do
+    {:ok, project} =
+      Projects.create_project(%{
+        name: "Taiichi",
+        task_dir: "/tmp/t",
+        default_factory_id: factory.id
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/projects")
+
+    assert {:ok, _view, _html} =
+             view
+             |> element("#project-factory-#{project.id}")
+             |> render_click()
+             |> follow_redirect(conn, ~p"/factories/#{factory}/edit")
+  end
+
   test "creates a Project", %{conn: conn, factory: factory} do
     {:ok, view, _html} = live(conn, ~p"/projects/new")
 

@@ -26,14 +26,22 @@ defmodule TaiichiWeb.ProjectLive.Index do
           class="flex items-center justify-between gap-4 py-3 px-2 rounded-lg transition-colors hover:bg-base-200"
         >
           <div class="min-w-0">
-            <.link navigate={~p"/projects/#{project}"} class="font-medium hover:underline">
+            <.link
+              id={"project-link-#{project.id}"}
+              navigate={~p"/projects/#{project}"}
+              class="font-medium hover:underline"
+            >
               {project.name}
             </.link>
             <p class="truncate font-mono text-xs opacity-60">{project.task_dir}</p>
           </div>
-          <span class="badge badge-ghost shrink-0">
+          <.link
+            id={"project-factory-#{project.id}"}
+            navigate={~p"/factories/#{project.default_factory}/edit"}
+            class="badge badge-ghost shrink-0 transition-colors hover:badge-neutral"
+          >
             <.icon name="hero-cog-6-tooth" class="size-3.5" /> {project.default_factory.name}
-          </span>
+          </.link>
         </li>
       </ul>
     </Layouts.app>

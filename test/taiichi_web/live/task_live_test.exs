@@ -31,7 +31,7 @@ defmodule TaiichiWeb.TaskLiveTest do
     {:ok, view, _html} = live(conn, ~p"/projects")
 
     assert {:error, {:live_redirect, %{to: to}}} =
-             view |> element("#projects-#{project.id} a") |> render_click()
+             view |> element("#project-link-#{project.id}") |> render_click()
 
     assert to == ~p"/projects/#{project}"
   end
