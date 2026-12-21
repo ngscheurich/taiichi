@@ -262,20 +262,24 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     context = next_agent(context)
 
     # While the Agent works, then while its next draft waits.
-    for _ <- 1..2 do
-      render_click(view, "approve", %{"inspection-id" => first})
-      edit = %{"inspection_id" => first, "artifact" => "Edited"}
-      render_submit(view, "edit_and_approve", %{"edit" => edit})
-      feedback = %{"inspection_id" => first, "feedback" => "Again"}
-      render_submit(view, "request_changes", %{"feedback" => feedback})
-      mine = %{"inspection_id" => first, "operation_id" => "1", "artifact" => "Mine"}
-      render_submit(view, "complete", %{"operation" => mine})
-      render_click(view, "approve", %{"inspection-id" => "nonsense"})
-      assert has_element?(view, "#flash-info", "Showing the latest")
-      if Process.alive?(context.agent), do: finish(context, "Plan two")
-    end
+    decide_out_of_date(view, first)
+    finish(context, "Plan two")
+    decide_out_of_date(view, first)
 
     assert has_element?(view, "#inspection-draft", "Plan two")
     refute_received {:agent_started, _, _}
+  end
+
+  # Tries every decision on the Inspection `id`, which no longer waits.
+  defp decide_out_of_date(view, id) do
+    render_click(view, "approve", %{"inspection-id" => id})
+    edit = %{"inspection_id" => id, "artifact" => "Edited"}
+    render_submit(view, "edit_and_approve", %{"edit" => edit})
+    feedback = %{"inspection_id" => id, "feedback" => "Again"}
+    render_submit(view, "request_changes", %{"feedback" => feedback})
+    mine = %{"inspection_id" => id, "operation_id" => "1", "artifact" => "Mine"}
+    render_submit(view, "complete", %{"operation" => mine})
+    render_click(view, "approve", %{"inspection-id" => "nonsense"})
+    assert has_element?(view, "#flash-info", "Showing the latest")
   end
 end

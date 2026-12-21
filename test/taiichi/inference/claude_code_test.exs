@@ -31,6 +31,7 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     request =
       struct!(%Request{worktree_path: worktree, input: "Do it", mcp_token: "s3cret"}, attrs)
 
+    # Not `start_supervised!/1`: the Agent reports to whoever is linked to it.
     {:ok, agent} = ClaudeCode.start_link(request)
     agent
   end

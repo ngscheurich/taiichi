@@ -198,6 +198,7 @@ defmodule TaiichiWeb.RunLiveAndonTest do
 
     assert has_element?(view, "#andon-cause", "<img src=x> **bold** [MCP token]")
     refute has_element?(view, "#andon-cause img")
+    # The whole page, as the token must be nowhere in it.
     refute render(view) =~ request.mcp_token
   end
 
@@ -235,8 +236,9 @@ defmodule TaiichiWeb.RunLiveAndonTest do
 
     # Stop for an Operation that has completed.
     plan_id = Runs.current_step(Runs.get_run!(run.id)).operation_id
+    ref = Process.monitor(agent)
     :ok = Runs.stop_agent(scope, run.id, plan_id)
-    refute Process.alive?(agent)
+    assert_receive {:DOWN, ^ref, :process, ^agent, _reason}
     render_click(view, "stop", %{"operation-id" => to_string(plan_id)})
     assert has_element?(view, "#andon")
   end
