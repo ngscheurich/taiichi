@@ -557,7 +557,11 @@ defmodule Taiichi.Runs.Server do
     case store_andon(data, andon, reason) do
       {:ok, _} ->
         Runs.broadcast(data.run_id, :run_changed)
-        Notifications.notify(data.run_id, station, {:andon, andon.cause})
+        # The person's email address stays in Taiichi.
+        cause =
+          with {:stopped, _user} <- reason, do: "Stopped by a person.", else: (_ -> andon.cause)
+
+        Notifications.notify(data.run_id, station, {:andon, cause})
 
       {:error, error} ->
         if is_nil(data.agent) do

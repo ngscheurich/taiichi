@@ -227,7 +227,9 @@ defmodule Taiichi.NotificationsTest do
     changes = {:request_changes, "Shorter"}
     :ok = Runs.decide_inspection(context.scope, run.id, current(run).inspection.id, changes)
     :ok = Runs.stop_agent(context.scope, run.id, current(run).operation_id)
-    assert message(run) =~ "Cause: Stopped by"
+    text = message(run)
+    assert text =~ "Cause: Stopped by a person."
+    refute text =~ context.scope.user.email
 
     restart.()
     assert messages(run) == []
