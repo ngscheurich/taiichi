@@ -128,6 +128,7 @@ defmodule TaiichiWeb.RunLive.Show do
         :if={@shown}
         operation={@shown}
         activities={@streams.activities}
+        working?={@agent_running? && @shown.id == @current.operation_id}
         earlier?={@earlier_activity_id != nil}
       />
 
@@ -613,6 +614,7 @@ defmodule TaiichiWeb.RunLive.Show do
 
   attr :operation, Operation, required: true
   attr :activities, :any, required: true, doc: "the stream"
+  attr :working?, :boolean, required: true, doc: "whether its Agent is at work"
   attr :earlier?, :boolean, required: true, doc: "whether some is not shown yet"
 
   # The reversed column keeps the list scrolled to its end as it grows, unless
@@ -625,7 +627,9 @@ defmodule TaiichiWeb.RunLive.Show do
       </h2>
       <div class="mt-3 flex max-h-[32rem] flex-col-reverse overflow-y-auto rounded-box border border-base-300 p-4">
         <ol id="activity-list" phx-update="stream" class="space-y-3">
-          <li id="activity-empty" class="hidden text-sm opacity-60 only:block">No activity.</li>
+          <li id="activity-empty" class="hidden text-sm opacity-60 only:block">
+            {if @working?, do: "The Agent is starting.", else: "No activity."}
+          </li>
           <li :for={{id, activity} <- @activities} id={id} class={"activity-#{activity.kind}"}>
             <.activity activity={activity} />
           </li>

@@ -66,6 +66,22 @@ defmodule TaiichiWeb.RunLiveActivityTest do
     assert has_element?(view, "#run-branch", "taiichi/run-#{run.id}")
   end
 
+  test "says that an Agent is starting until it does something", context do
+    %{conn: conn, run: run, agent: planner} = context
+    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+    assert has_element?(view, "#activity-empty", "starting")
+
+    FakeInference.succeed(planner)
+    assert_receive {:agent_started, _builder, _request}
+    assert has_element?(view, "#activity-station", "build")
+    assert has_element?(view, "#activity-empty", "starting")
+
+    # The planner finished without doing anything.
+    [plan | _] = Runs.get_run!(run.id).operations
+    view |> element("#show-activity-#{plan.id}") |> render_click()
+    assert has_element?(view, "#activity-empty", "No activity")
+  end
+
   test "shows whatever an Agent writes as text, never as HTML", context do
     %{conn: conn, run: run, agent: agent} = context
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
