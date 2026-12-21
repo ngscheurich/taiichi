@@ -50,6 +50,22 @@ defmodule Taiichi.RunsTest do
     assert [%Operation{station: "plan", completed_at: nil}] = run.operations
   end
 
+  test "a completed Operation accepts neither a draft nor a token", %{
+    factory: factory,
+    project: project,
+    scope: scope
+  } do
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+    [operation] = Runs.get_run!(run.id).operations
+    {:ok, token} = Runs.issue_operation_token(operation.id)
+    loaded_while_open = Runs.get_operation_by_token(token)
+    {:ok, _} = complete_open_operation(scope, run.id, %{})
+
+    assert Runs.store_draft(loaded_while_open, "# Late") == {:error, :not_open}
+    assert Runs.issue_operation_token(operation.id) == {:error, :not_open}
+    assert [%{draft: nil}, _] = Runs.get_run!(run.id).operations
+  end
+
   test "an active Run has a supervised process found by Run id", %{
     factory: factory,
     project: project,

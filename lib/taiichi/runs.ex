@@ -171,6 +171,47 @@ defmodule Taiichi.Runs do
     call(run_id, {:complete_operation, user, operation_id, params})
   end
 
+  @doc """
+  Issues a token that lets an Agent act on this Operation alone, through the MCP
+  endpoint. Only its hash is stored, so the token cannot be read back; issuing
+  another revokes this one. Returns `{:error, :not_open}` when the Operation has
+  completed or its Run has ended, which also invalidates the token.
+  """
+  def issue_operation_token(operation_id) do
+    token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+
+    with :ok <- update_open_operation(operation_id, token_hash: hash_token(token)),
+         do: {:ok, token}
+  end
+
+  @doc "Gets the open Operation that `token` was issued for, or nil."
+  def get_operation_by_token(token) do
+    Repo.one(from o in open_operations(), where: o.token_hash == ^hash_token(token))
+  end
+
+  defp open_operations do
+    active_runs = from r in Run, where: r.status == :active, select: r.id
+    from o in Operation, where: is_nil(o.completed_at) and o.run_id in subquery(active_runs)
+  end
+
+  # Tokens are looked up by hash, so timing reveals nothing that helps to guess one.
+  defp hash_token(token), do: :crypto.hash(:sha256, token)
+
+  @doc """
+  Stores `markdown` as the Operation's draft Artifact, replacing any earlier
+  draft. Returns `{:error, :not_open}` when the Operation has completed or its
+  Run has ended.
+  """
+  def store_draft(%Operation{id: id}, markdown), do: update_open_operation(id, draft: markdown)
+
+  # Checks and writes in one statement, so a completion cannot slip in between.
+  defp update_open_operation(id, changes) do
+    case Repo.update_all(from(o in open_operations(), where: o.id == ^id), set: changes) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :not_open}
+    end
+  end
+
   # Calls the Run's process. A process that is missing, or that stops while
   # answering, means the Run is no longer active.
   defp call(run_id, request) do

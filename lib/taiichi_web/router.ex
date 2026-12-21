@@ -1,6 +1,7 @@
 defmodule TaiichiWeb.Router do
   use TaiichiWeb, :router
 
+  import TaiichiWeb.OperationAuth
   import TaiichiWeb.UserAuth
 
   pipeline :browser do
@@ -17,10 +18,19 @@ defmodule TaiichiWeb.Router do
     plug :accepts, ["json"]
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", TaiichiWeb do
-  #   pipe_through :api
-  # end
+  # Agents call this without a session, so it stays out of :browser (session,
+  # CSRF). It has no :accepts, which would refuse an Accept of only
+  # text/event-stream before the 405 below.
+  pipeline :mcp do
+    plug :require_operation_token
+  end
+
+  scope "/mcp", TaiichiWeb do
+    pipe_through :mcp
+
+    post "/", MCPController, :create
+    match :*, "/", MCPController, :method_not_allowed
+  end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
   if Application.compile_env(:taiichi, :dev_routes) do
