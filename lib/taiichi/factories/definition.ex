@@ -11,6 +11,10 @@ defmodule Taiichi.Factories.Definition do
   The top level holds sections. `routing` (`start` and `stations`) is
   currently the only one.
 
+  A Station holds `description`, `next` and `artifact` (`required` or
+  `optional`, the default); any other key is an error, except a legacy `rework`
+  list, which is ignored so Factory Versions saved with one still parse.
+
   A Station's Rework Dispositions are derived, not declared: a Disposition is
   Rework when it leads back along a back edge, to a Station that every path
   from `start` to this one passes through (its target dominates it).
@@ -22,7 +26,12 @@ defmodule Taiichi.Factories.Definition do
   @type t :: %__MODULE__{
           start: String.t(),
           stations: %{
-            String.t() => %{description: String.t() | nil, next: next, rework: [String.t()]}
+            String.t() => %{
+              description: String.t() | nil,
+              next: next,
+              artifact: :required | :optional,
+              rework: [String.t()]
+            }
           }
         }
 
@@ -48,6 +57,11 @@ defmodule Taiichi.Factories.Definition do
   def rework?(%__MODULE__{stations: stations}, station, disposition),
     do: disposition in stations[station].rework
 
+  @doc "Whether completing an Operation on `station` always requires an Artifact."
+  @spec artifact_required?(t(), String.t()) :: boolean()
+  def artifact_required?(%__MODULE__{stations: stations}, station),
+    do: stations[station].artifact == :required
+
   @spec parse(String.t()) :: {:ok, t()} | {:error, [String.t()]}
   def parse(yaml) when is_binary(yaml) do
     case YamlElixir.read_from_string(yaml) do
@@ -64,7 +78,7 @@ defmodule Taiichi.Factories.Definition do
       section_errors(doc) ++
         case doc["routing"] do
           nil -> ["routing: is required"]
-          routing when is_map(routing) -> routing_errors(routing)
+          routing when is_map(routing) -> Enum.map(routing_errors(routing), &"routing.#{&1}")
           _ -> ["routing: must be a mapping"]
         end
 
@@ -86,24 +100,32 @@ defmodule Taiichi.Factories.Definition do
     end
   end
 
+  @routing_keys ["start", "stations"]
+  @station_keys ["description", "next", "artifact", "rework"]
+
   # Errors are built relative to `routing`, then prefixed.
   defp routing_errors(doc) do
-    stations = parse_stations(doc["stations"])
+    unknown_key_errors(doc, @routing_keys, "") ++ stations_and_graph_errors(doc)
+  end
 
-    errors =
-      case stations do
-        {:error, errors} ->
-          start_errors(doc["start"], nil) ++ errors
+  defp stations_and_graph_errors(doc) do
+    case parse_stations(doc["stations"]) do
+      {:error, errors} ->
+        start_errors(doc["start"], nil) ++ errors
 
-        {:ok, stations} ->
-          with_graph_errors(
-            start_errors(doc["start"], stations) ++ next_errors(stations),
-            doc["start"],
-            stations
-          )
-      end
+      {:ok, stations} ->
+        with_graph_errors(
+          start_errors(doc["start"], stations) ++ next_errors(stations),
+          doc["start"],
+          stations
+        )
+    end
+  end
 
-    Enum.map(errors, &"routing.#{&1}")
+  defp unknown_key_errors(map, known, prefix) do
+    for key <- map |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort(),
+        key not in known,
+        do: "#{prefix}#{key}: unknown key"
   end
 
   defp parse_stations(stations) when is_map(stations) and map_size(stations) > 0 do
@@ -111,7 +133,7 @@ defmodule Taiichi.Factories.Definition do
       Enum.reduce(stations, {%{}, []}, fn {name, station}, {parsed, errors} ->
         case parse_station(to_string(name), station) do
           {:ok, station} -> {Map.put(parsed, to_string(name), station), errors}
-          {:error, error} -> {parsed, errors ++ [error]}
+          {:error, station_errors} -> {parsed, errors ++ station_errors}
         end
       end)
 
@@ -121,25 +143,38 @@ defmodule Taiichi.Factories.Definition do
   defp parse_stations(nil), do: {:error, ["stations: is required"]}
   defp parse_stations(_), do: {:error, ["stations: must be a non-empty mapping of station names"]}
 
-  defp parse_station(_name, nil), do: {:ok, %{description: nil, next: nil, rework: []}}
+  defp parse_station(_name, nil),
+    do: {:ok, %{description: nil, next: nil, artifact: :optional, rework: []}}
 
   defp parse_station(name, station) when is_map(station) do
     description = station["description"]
+    prefix = "stations.#{name}."
 
-    cond do
-      not (is_nil(description) or is_binary(description)) ->
-        {:error, "stations.#{name}.description: must be text"}
+    errors =
+      unknown_key_errors(station, @station_keys, prefix) ++
+        for {false, error} <- [
+              {is_nil(description) or is_binary(description), "description: must be text"},
+              {valid_next?(station["next"]),
+               "next: must be a station name or a map of disposition to station name"},
+              {station["artifact"] in [nil, "required", "optional"],
+               "artifact: must be required or optional"}
+            ],
+            do: prefix <> error
 
-      not valid_next?(station["next"]) ->
-        {:error,
-         "stations.#{name}.next: must be a station name or a map of disposition to station name"}
-
-      true ->
-        {:ok, %{description: description, next: station["next"], rework: []}}
+    if errors == [] do
+      {:ok,
+       %{
+         description: description,
+         next: station["next"],
+         artifact: if(station["artifact"] == "required", do: :required, else: :optional),
+         rework: []
+       }}
+    else
+      {:error, errors}
     end
   end
 
-  defp parse_station(name, _), do: {:error, "stations.#{name}: must be a mapping"}
+  defp parse_station(name, _), do: {:error, ["stations.#{name}: must be a mapping"]}
 
   defp valid_next?(next) when is_nil(next) or is_binary(next), do: true
 

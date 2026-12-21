@@ -199,6 +199,32 @@ defmodule TaiichiWeb.RunLiveTest do
       assert [_, _, %{completed_at: nil}] = Runs.get_run!(run.id).operations
     end
 
+    test "a Station whose artifact is required refuses a blank one", %{
+      conn: conn,
+      project: project
+    } do
+      definition = """
+      routing:
+        start: plan
+        stations:
+          plan:
+            artifact: required
+            next: done
+          done:
+      """
+
+      {:ok, factory} = Factories.create_factory(%{name: "Required", definition: definition})
+      {:ok, run} = Runs.start_run(project, "fix.md", factory)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+
+      complete(view, %{artifact: ""})
+      assert has_element?(view, "#flash-error", "This Station needs an Artifact.")
+      assert has_element?(view, "#run-station", "plan")
+
+      complete(view, %{artifact: "The plan"})
+      assert has_element?(view, "#run-status", "completed")
+    end
+
     test "submitting an Operation completed elsewhere refreshes the Run instead", %{
       conn: conn,
       run: run

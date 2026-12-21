@@ -75,9 +75,11 @@ defmodule TaiichiWeb.RunLive.Show do
             field={@form[:artifact]}
             type="textarea"
             label={
-              if @current.rework != [],
-                do: "Artifact (Markdown, required for rework)",
-                else: "Artifact (Markdown, optional)"
+              cond do
+                @current.artifact_required -> "Artifact (Markdown, required)"
+                @current.rework != [] -> "Artifact (Markdown, required for rework)"
+                true -> "Artifact (Markdown, optional)"
+              end
             }
             rows="8"
             class="w-full textarea font-mono text-sm"
@@ -230,6 +232,7 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message(:disposition_required), do: "Pick a Disposition."
   defp error_message(:unknown_disposition), do: "Pick one of this Station's Dispositions."
   defp error_message(:artifact_required), do: "Rework needs an Artifact saying why."
+  defp error_message(:station_artifact_required), do: "This Station needs an Artifact."
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
   defp assign_run(socket, run) do

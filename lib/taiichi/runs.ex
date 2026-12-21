@@ -130,7 +130,8 @@ defmodule Taiichi.Runs do
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"disposition"`, which a Station with several successors requires
   (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also
-  requires an Artifact (`:artifact_required`). Returns `{:ok, next_station}`;
+  requires an Artifact (`:artifact_required`), as does any completion on a
+  Station whose `artifact` is `required` (`:station_artifact_required`). Returns `{:ok, next_station}`;
   reaching a Final Station completes the Run and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """
@@ -150,7 +151,8 @@ defmodule Taiichi.Runs do
   @doc """
   The current step of a Run loaded by `get_run!/1`: its open (latest) Operation's
   id and Station, with that Station's description, its Dispositions (sorted; `[]`
-  unless it has several successors) and which of them are Rework.
+  unless it has several successors), whether the Station always requires an
+  Artifact, and which of its Dispositions are Rework.
   """
   def current_step(%Run{operations: operations} = run) do
     operation = List.last(operations)
@@ -163,6 +165,7 @@ defmodule Taiichi.Runs do
       station: operation.station,
       description: definition.stations[operation.station].description,
       dispositions: dispositions,
+      artifact_required: Definition.artifact_required?(definition, operation.station),
       rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1))
     }
   end

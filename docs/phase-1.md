@@ -40,10 +40,11 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 
 - **Factories** form a global library. A **Project** has a default **Factory**; a **Run** may use any **Factory**.
 - Definitions are YAML, edited in a textarea. Each save creates a **Factory Version**.
-- A definition's top level holds sections; `routing` (`start` and `stations`) is currently the only one. Unknown top-level keys are errors.
+- A definition's top level holds sections; `routing` (`start` and `stations`) is currently the only one. Unknown keys are errors, at the top level, in `routing` and in a **Station**.
 - One parser turns YAML into a validated definition or a list of path-addressed errors (`routing.stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
 - Validation rejects a missing `start`, unknown `next` targets, unreachable **Stations**, and **Factories** with no reachable **Final Station**.
 - `next` may be a single **Station** name or a map of **Disposition** to **Station**; a one-entry map is allowed.
+- A **Station** may set `artifact: required`; completing its **Operation** then requires an **Artifact**, whatever the **Disposition**. The default is `optional`.
 - A **Disposition** is **Rework** when it leads back to a **Station** that every path from `start` to its own **Station** passes through, or that the **Run** has already visited. This is derived, not declared.
 
 ## Runs

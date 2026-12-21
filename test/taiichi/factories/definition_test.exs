@@ -35,19 +35,27 @@ defmodule Taiichi.Factories.DefinitionTest do
              "plan" => %{
                description: "Put together an implementation approach",
                next: "implement",
+               artifact: :optional,
                rework: []
              },
              "implement" => %{
                description: "Write the code and tests",
                next: "review",
+               artifact: :optional,
                rework: []
              },
              "review" => %{
                description: "Review the changes locally",
                next: %{"approved" => "done", "rejected" => "implement"},
+               artifact: :optional,
                rework: ["rejected"]
              },
-             "done" => %{description: "The change is finished", next: nil, rework: []}
+             "done" => %{
+               description: "The change is finished",
+               next: nil,
+               artifact: :optional,
+               rework: []
+             }
            }
   end
 
@@ -221,6 +229,79 @@ defmodule Taiichi.Factories.DefinitionTest do
     """
 
     assert {:ok, _definition} = Definition.parse(yaml)
+  end
+
+  describe "artifact" do
+    test "a Station's artifact is required or optional, optional by default" do
+      yaml = """
+      routing:
+        start: plan
+        stations:
+          plan:
+            artifact: required
+            next: implement
+          implement:
+            artifact: optional
+            next: done
+          done:
+      """
+
+      assert {:ok, definition} = Definition.parse(yaml)
+      assert Definition.artifact_required?(definition, "plan")
+      refute Definition.artifact_required?(definition, "implement")
+      refute Definition.artifact_required?(definition, "done")
+    end
+
+    test "rejects any other artifact value" do
+      yaml = """
+      routing:
+        start: plan
+        stations:
+          plan:
+            artifact: yes please
+            next: done
+          done:
+      """
+
+      assert {:error, ["routing.stations.plan.artifact: must be required or optional"]} =
+               Definition.parse(yaml)
+    end
+  end
+
+  describe "unknown keys" do
+    test "rejects unknown Station keys, reporting each" do
+      yaml = """
+      routing:
+        start: plan
+        stations:
+          plan:
+            agent: planner
+            owner: me
+            description: 3
+            next: done
+          done:
+      """
+
+      assert {:error, errors} = Definition.parse(yaml)
+
+      assert errors == [
+               "routing.stations.plan.agent: unknown key",
+               "routing.stations.plan.owner: unknown key",
+               "routing.stations.plan.description: must be text"
+             ]
+    end
+
+    test "rejects unknown keys in routing" do
+      yaml = """
+      routing:
+        start: done
+        finish: done
+        stations:
+          done:
+      """
+
+      assert {:error, ["routing.finish: unknown key"]} = Definition.parse(yaml)
+    end
   end
 
   describe "rework" do

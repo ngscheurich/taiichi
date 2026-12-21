@@ -93,11 +93,19 @@ defmodule Taiichi.Runs.Server do
   end
 
   # A Station with several successors needs a known Disposition; a Rework
-  # Disposition also needs an Artifact.
+  # Disposition, or any exit from a Station whose Artifact is required, also
+  # needs an Artifact.
   defp next_station(data, station, params) do
-    case data.definition.stations[station].next do
-      next when is_binary(next) -> {:ok, next, nil}
-      next -> pick_disposition(data, station, next, params)
+    result =
+      case data.definition.stations[station].next do
+        next when is_binary(next) -> {:ok, next, nil}
+        next -> pick_disposition(data, station, next, params)
+      end
+
+    with {:ok, _next, _disposition} <- result do
+      if Definition.artifact_required?(data.definition, station) and blank?(params["artifact"]),
+        do: {:error, :station_artifact_required},
+        else: result
     end
   end
 

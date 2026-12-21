@@ -92,6 +92,7 @@ defmodule Taiichi.RunsTest do
              station: "plan",
              description: "Put together an approach",
              dispositions: [],
+             artifact_required: false,
              rework: []
            }
   end
@@ -261,6 +262,60 @@ defmodule Taiichi.RunsTest do
 
     assert {:ok, "done"} =
              complete_open_operation(scope, run.id, %{"disposition" => "rejected"})
+  end
+
+  describe "a Station whose artifact is required" do
+    @required """
+    routing:
+      start: plan
+      stations:
+        plan:
+          artifact: required
+          next: review
+        review:
+          artifact: required
+          next:
+            approved: done
+            rejected: plan
+        done: {}
+    """
+
+    setup %{project: project} do
+      {:ok, factory} = Factories.create_factory(%{name: "Required", definition: @required})
+      {:ok, run} = Runs.start_run(project, "fix.md", factory)
+      %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+    end
+
+    test "needs an Artifact on a single next", %{run: run, scope: scope} do
+      assert Runs.current_step(Runs.get_run!(run.id)).artifact_required
+
+      assert complete_open_operation(scope, run.id, %{"artifact" => " "}) ==
+               {:error, :station_artifact_required}
+
+      assert [%Operation{completed_at: nil}] = Runs.get_run!(run.id).operations
+      assert {:ok, "review"} = complete_open_operation(scope, run.id, %{"artifact" => "Plan"})
+    end
+
+    test "needs an Artifact for every Disposition, after checking the Disposition", %{
+      run: run,
+      scope: scope
+    } do
+      {:ok, "review"} = complete_open_operation(scope, run.id, %{"artifact" => "Plan"})
+
+      assert complete_open_operation(scope, run.id, %{}) == {:error, :disposition_required}
+
+      assert complete_open_operation(scope, run.id, %{"disposition" => "approved"}) ==
+               {:error, :station_artifact_required}
+
+      assert complete_open_operation(scope, run.id, %{"disposition" => "rejected"}) ==
+               {:error, :artifact_required}
+
+      assert {:ok, "done"} =
+               complete_open_operation(scope, run.id, %{
+                 "disposition" => "approved",
+                 "artifact" => "Ship it."
+               })
+    end
   end
 
   describe "Rework back to a Station that some path skips" do
