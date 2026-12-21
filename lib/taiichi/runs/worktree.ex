@@ -25,13 +25,52 @@ defmodule Taiichi.Runs.Worktree do
   every Operation has one. The repository's hooks may take their time: each of git's
   steps has as long as the `:commit_timeout` application setting says, in
   milliseconds, or five minutes. `Taiichi.Git.cancel/1` ends it early.
+
+  Returns `{:error, {:off_branch, branch, commit}}` when the worktree is not on the
+  Run's branch, as a commit there would be lost with the worktree, and
+  `{:error, {:git, output}}` when git fails.
   """
-  def commit(path, message) do
+  def commit(path, run_id, message) do
     opts = [timeout: Application.get_env(:taiichi, :commit_timeout)]
 
-    with {:ok, _} <- Git.run(path, ["add", "--all"], opts) do
+    with :ok <- check_on_branch(path, run_id),
+         {:ok, _} <- Git.run(path, ["add", "--all"], opts) do
       Git.run(path, ["commit", "--quiet", "--allow-empty", "--message", message], opts)
     end
+  end
+
+  defp check_on_branch(path, run_id) do
+    expected = "refs/heads/" <> branch(run_id)
+
+    case Git.run(path, ["rev-parse", "--symbolic-full-name", "HEAD"]) do
+      {:ok, ^expected} -> :ok
+      {:ok, _elsewhere} -> off_branch(path, run_id)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Whether removing the worktree at `path` loses no commit: `:ok` when the Run's branch
+  has its `HEAD`, else `{:error, {:off_branch, branch, commit}}`, or
+  `{:error, {:git, output}}` when git cannot tell.
+  """
+  def check_saved(path, run_id) do
+    case Git.run(path, ["rev-list", "--count", "refs/heads/#{branch(run_id)}..HEAD", "--"]) do
+      {:ok, "0"} -> :ok
+      {:ok, _count} -> off_branch(path, run_id)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp off_branch(path, run_id) do
+    with {:ok, commit} <- head(path), do: {:error, {:off_branch, branch(run_id), commit}}
+  end
+
+  @doc "Tells a person what `{:off_branch, branch, commit}` means and what to do."
+  def describe_off_branch(branch, commit) do
+    "The worktree is not on the Run's branch, so the commits made there could be lost. " <>
+      "To keep them, run `git switch #{branch}` and then `git merge #{commit}` in the " <>
+      "worktree. To drop them, run only the first. Then try again."
   end
 
   @doc "The commit that is the worktree's `HEAD`."
@@ -124,8 +163,14 @@ defmodule Taiichi.Runs.Worktree do
     end
   end
 
-  @doc "Removes the worktree at `path`, discarding uncommitted changes. Its branch stays."
-  def remove(path), do: Git.run(path, ["worktree", "remove", "--force", path])
+  @doc """
+  Removes the worktree at `path`, discarding uncommitted changes. Its branch stays.
+  Refuses as `check_saved/2` does.
+  """
+  def remove(path, run_id) do
+    with :ok <- check_saved(path, run_id),
+         do: Git.run(path, ["worktree", "remove", "--force", path])
+  end
 
   defp root do
     Application.get_env(:taiichi, :worktree_root) ||

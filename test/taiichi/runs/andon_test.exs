@@ -146,6 +146,16 @@ defmodule Taiichi.Runs.AndonTest do
     assert andon(run).cause =~ "could not be committed"
   end
 
+  test "an Agent that leaves the Run's branch is an Andon that says how to go on", context do
+    run = start(context)
+    assert_receive {:agent_started, agent, request}
+    submit(request, "The plan")
+    git!(run.worktree_path, ["switch", "--quiet", "--detach"])
+    FakeInference.succeed(agent)
+
+    assert andon(run).cause =~ "git switch taiichi/run-#{run.id}"
+  end
+
   test "an Agent that cannot start is an Andon, and does not start on the next boot", context do
     task = Path.join(context.project.task_dir, "fix.md")
     File.rm!(task)

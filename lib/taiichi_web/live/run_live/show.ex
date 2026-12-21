@@ -7,7 +7,7 @@ defmodule TaiichiWeb.RunLive.Show do
   @page 100
 
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
-  alias Taiichi.Runs.{Activity, Operation}
+  alias Taiichi.Runs.{Activity, Operation, Worktree}
 
   import TaiichiWeb.RunLive.InspectionComponents
 
@@ -334,6 +334,7 @@ defmodule TaiichiWeb.RunLive.Show do
         {:ok, _} -> {:info, "Run scrapped"}
         {:error, :not_active} -> {:error, "This Run is not active"}
         {:error, {:agent_left_running, _} = reason} -> {:error, error_message(reason)}
+        {:error, {:off_branch, _, _} = reason} -> {:error, error_message(reason)}
         {:error, _reason} -> {:error, "Could not scrap the Run. Try again."}
       end
 
@@ -676,6 +677,9 @@ defmodule TaiichiWeb.RunLive.Show do
     "An earlier Agent, or something it started, still works in the worktree " <>
       "(process #{Enum.join(pids, ", ")}). Try again once it has ended, or end it yourself."
   end
+
+  defp error_message({:off_branch, branch, commit}),
+    do: Worktree.describe_off_branch(branch, commit)
 
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
   defp error_message(_reason), do: "Could not complete the Operation. Try again."

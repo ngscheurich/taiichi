@@ -11,6 +11,8 @@ defmodule Taiichi.Runs.Andon do
   """
   use Ecto.Schema
 
+  alias Taiichi.Runs.Worktree
+
   # Characters of a cause to keep.
   @max_length 10_000
 
@@ -65,6 +67,13 @@ defmodule Taiichi.Runs.Andon do
 
   defp describe({:git, output}, _provider),
     do: with_detail("The Agent finished, but its worktree could not be committed.", output)
+
+  defp describe({:off_branch, branch, commit}, _provider) do
+    with_detail(
+      "The Agent finished, but its worktree could not be committed.",
+      Worktree.describe_off_branch(branch, commit)
+    )
+  end
 
   defp describe({:raised, exception}, _provider),
     do: with_detail("The Agent could not start.", exception)

@@ -135,7 +135,7 @@ defmodule Taiichi.Runs do
 
   defp remove_left_behind(run) do
     with [] <- Inference.left_running(run.worktree_path),
-         {:ok, _output} <- Worktree.remove(run.worktree_path) do
+         {:ok, _output} <- Worktree.remove(run.worktree_path, run.id) do
       :ok
     else
       reason ->
@@ -256,7 +256,8 @@ defmodule Taiichi.Runs do
   Scraps an active Run. Its process persists the new status, stops a running
   Agent, removes the worktree (discarding uncommitted changes, keeping the branch), replies, then
   stops. Returns `{:error, {:agent_left_running, os_pids}}` while something of an
-  earlier Agent still runs, and `{:error, :not_active}` when the Run has no process.
+  earlier Agent still runs, `{:error, {:off_branch, branch, commit}}` when removing the
+  worktree would lose commits, and `{:error, :not_active}` when the Run has no process.
   """
   def scrap_run(run_id), do: call(run_id, :scrap)
 
@@ -313,7 +314,8 @@ defmodule Taiichi.Runs do
   requires an Artifact (`:artifact_required`), as does any completion on a
   Station whose `artifact` is `required` (`:station_artifact_required`). Everything
   in the Run's worktree is committed first; when git cannot, returns
-  `{:error, {:git, output}}` and the Operation stays open. Returns `{:ok, next_station}`;
+  `{:error, {:git, output}}` and the Operation stays open. So it does with
+  `{:error, {:off_branch, branch, commit}}` when the worktree is not on the Run's branch. Returns `{:ok, next_station}`;
   reaching a Final Station completes the Run, removes its worktree and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """

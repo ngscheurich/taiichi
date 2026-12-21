@@ -134,6 +134,49 @@ defmodule Taiichi.Runs.WorktreeTest do
     assert Runs.list_runs(project, "fix.md") == []
   end
 
+  for {where, args} <- [
+        {"a detached HEAD", ["switch", "--quiet", "--detach"]},
+        {"another branch", ["switch", "--quiet", "-c", "elsewhere"]}
+      ] do
+    test "work on #{where} is neither committed past the Run's branch nor lost", context do
+      %{scope: scope, repo: repo} = context
+      run = start(context)
+      path = run.worktree_path
+      git!(path, unquote(args))
+      File.write!(Path.join(path, "work.txt"), "work\n")
+      git!(path, ["add", "work.txt"])
+      git!(path, ["commit", "--quiet", "-m", "Work"])
+      commit = git!(path, ["rev-parse", "HEAD"])
+
+      assert {:error, {:off_branch, branch, _where}} =
+               complete_open_operation(scope, run.id, %{})
+
+      assert branch == branch(run)
+      assert {:error, {:off_branch, ^branch, _where}} = Runs.scrap_run(run.id)
+      assert Runs.current_station(run.id) == {:ok, "plan"}
+      assert File.exists?(Path.join(path, "work.txt"))
+
+      # What the message says to do.
+      git!(path, ["switch", "--quiet", branch])
+      git!(path, ["merge", "--quiet", commit])
+      assert complete_open_operation(scope, run.id, %{}) == {:ok, "implement"}
+      assert git!(repo, ["show", "#{branch}:work.txt"]) == "work"
+    end
+  end
+
+  @tag :capture_log
+  test "a worktree left behind with commits on no branch is kept", context do
+    run = start(context)
+    stop_run_processes()
+    git!(run.worktree_path, ["switch", "--quiet", "--detach"])
+    git!(run.worktree_path, ["commit", "--quiet", "--allow-empty", "-m", "Work"])
+    Repo.update!(Ecto.Changeset.change(run, status: :scrapped))
+
+    Runs.rebuild_runs()
+
+    assert File.dir?(run.worktree_path)
+  end
+
   # As if Taiichi had been killed while git still checked the worktree out.
   defp crash_while_starting(%{repo: repo, tmp_dir: tmp_dir} = context) do
     hook = Path.join(repo, ".git/hooks/post-checkout")

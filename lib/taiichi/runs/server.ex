@@ -272,6 +272,7 @@ defmodule Taiichi.Runs.Server do
     end
 
     with :ok <- check_left_running(data),
+         :ok <- check_saved(data),
          {:ok, run} <- persist(scrap) do
       stop_agent(data)
       # Stopping an Agent may fail, and it may still have waited for an earlier one.
@@ -805,7 +806,7 @@ defmodule Taiichi.Runs.Server do
     Operator: #{operator_name(operator)}
     """
 
-    Task.async(fn -> Worktree.commit(data.worktree_path, message) end)
+    Task.async(fn -> Worktree.commit(data.worktree_path, data.run_id, message) end)
   end
 
   # Returns once git and its hooks have ended.
@@ -824,9 +825,18 @@ defmodule Taiichi.Runs.Server do
   defp remove_worktree(%{worktree_path: nil}), do: :ok
 
   defp remove_worktree(data) do
-    with {:error, {:git, output}} <- Worktree.remove(data.worktree_path) do
-      Logger.error("Could not remove the worktree of Run #{data.run_id}: #{output}")
+    with {:error, reason} <- Worktree.remove(data.worktree_path, data.run_id) do
+      Logger.error("Could not remove the worktree of Run #{data.run_id}: #{inspect(reason)}")
     end
+  end
+
+  # Only commits known to be at risk count: a worktree that git cannot read must not
+  # keep its Run from being scrapped. That one is not removed.
+  defp check_saved(%{worktree_path: nil}), do: :ok
+
+  defp check_saved(data) do
+    with {:error, {:git, _output}} <- Worktree.check_saved(data.worktree_path, data.run_id),
+         do: :ok
   end
 
   # A Station with several successors needs a known Disposition; a Rework
