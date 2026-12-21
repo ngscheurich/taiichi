@@ -64,7 +64,7 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     %{context | agent: agent, request: request}
   end
 
-  defp inspection_id(run), do: Runs.current_step(Runs.get_run!(run.id)).inspection.id
+  defp inspection_id(run), do: Runs.current_operation(Runs.get_run!(run.id)).inspection.id
 
   test "shows the draft and the diff as plain text, in every tab", context do
     %{conn: conn, run: run, view: view} = context

@@ -224,7 +224,7 @@ defmodule TaiichiWeb.RunLiveAndonTest do
   test "clicks from a page that is out of date change nothing", context do
     %{view: view, run: run, scope: scope} = context
     stop_with_session(context)
-    andon_id = Runs.current_step(Runs.get_run!(run.id)).andon.id
+    andon_id = Runs.current_operation(Runs.get_run!(run.id)).andon.id
     :ok = Runs.retry_agent(scope, run.id, andon_id, :resume)
     assert_receive {:agent_started, agent, _request}
 
@@ -235,7 +235,7 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     assert has_element?(view, "#agent-running")
 
     # Stop for an Operation that has completed.
-    plan_id = Runs.current_step(Runs.get_run!(run.id)).operation_id
+    plan_id = Runs.current_operation(Runs.get_run!(run.id)).operation_id
     ref = Process.monitor(agent)
     :ok = Runs.stop_agent(scope, run.id, plan_id)
     assert_receive {:DOWN, ^ref, :process, ^agent, _reason}

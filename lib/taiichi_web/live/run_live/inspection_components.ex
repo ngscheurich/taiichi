@@ -7,7 +7,10 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
   """
   use TaiichiWeb, :html
 
-  attr :current, :map, required: true, doc: "the current step, with an Inspection"
+  attr :current, :map,
+    required: true,
+    doc: "as `Runs.current_operation/1` returns it, with an Inspection"
+
   attr :diff, :any, required: true, doc: "nil while loading, else as `Runs.diff/1` returns it"
   attr :edit_form, :any, required: true
   attr :feedback_form, :any, required: true

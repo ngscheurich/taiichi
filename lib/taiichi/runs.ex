@@ -406,14 +406,20 @@ defmodule Taiichi.Runs do
   end
 
   @doc """
-  The current step of a Run loaded by `get_run!/1`: its open (latest) Operation's
-  id and Station, with that Station's Agent (nil when a person performs it) and description, its Dispositions (sorted; `[]`
-  unless it has several successors), whether the Station always requires an
-  Artifact, which of its Dispositions are Rework, its Agent's session (nil when
-  there is none to resume) and the draft it last submitted, the Andon that stops the Run and the Inspection that it
-  waits for (each nil when there is none; never both).
+  Describes the latest Operation of a Run loaded by `get_run!/1`, which is the open
+  one while the Run is active, as a map of:
+
+  - `operation_id`, `station` and the Station's `description`;
+  - `agent`: the Station's Agent, or nil when a person performs it;
+  - `dispositions`: sorted, and `[]` unless the Station has several successors;
+  - `rework`: those of them that are Rework;
+  - `artifact_required`: whether the Station always requires an Artifact;
+  - `session_id`: the Agent's session, or nil when there is none to resume;
+  - `draft`: the Artifact its Agent last submitted;
+  - `andon` and `inspection`: the Andon that stops the Run and the Inspection that it
+    waits for, each nil when there is none, and never both.
   """
-  def current_step(%Run{operations: operations} = run) do
+  def current_operation(%Run{operations: operations} = run) do
     operation = List.last(operations)
     definition = definition(run)
     visited = MapSet.new(operations, & &1.station)

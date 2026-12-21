@@ -57,7 +57,7 @@ defmodule Taiichi.Runs.ResumeTest do
   # Asked after the Run's process, which answers once it has handled what came before.
   defp andon(run) do
     Runs.agent_running?(run.id)
-    Runs.current_step(Runs.get_run!(run.id)).andon
+    Runs.current_operation(Runs.get_run!(run.id)).andon
   end
 
   defp submit(request, markdown) do
@@ -143,7 +143,9 @@ defmodule Taiichi.Runs.ResumeTest do
   test "an Agent that a person stopped stays stopped", context do
     %{run: run, agent: agent, scope: scope} = context
     FakeInference.emit(agent, {:session, "session-1"})
-    :ok = Runs.stop_agent(scope, run.id, Runs.current_step(Runs.get_run!(run.id)).operation_id)
+
+    :ok =
+      Runs.stop_agent(scope, run.id, Runs.current_operation(Runs.get_run!(run.id)).operation_id)
 
     restart()
 

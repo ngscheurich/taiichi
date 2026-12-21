@@ -48,7 +48,7 @@ defmodule Taiichi.Runs.InspectionTest do
   # Asked after the Run's process, which answers once it has handled what came before.
   defp current(run) do
     Runs.agent_running?(run.id)
-    Runs.current_step(Runs.get_run!(run.id))
+    Runs.current_operation(Runs.get_run!(run.id))
   end
 
   defp inspection(run), do: current(run).inspection

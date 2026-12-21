@@ -113,7 +113,7 @@ defmodule Taiichi.RunsTest do
     assert Runs.whereis(a.id) != Runs.whereis(b.id)
   end
 
-  test "current_step/1 returns the open Operation and its Station's name and description", %{
+  test "current_operation/1 returns the open Operation and its Station's name and description", %{
     factory: factory,
     project: project,
     scope: scope
@@ -122,7 +122,7 @@ defmodule Taiichi.RunsTest do
     run = Runs.get_run!(run.id)
     [operation] = run.operations
 
-    assert Runs.current_step(run) == %{
+    assert Runs.current_operation(run) == %{
              operation_id: operation.id,
              station: "plan",
              agent: nil,
@@ -326,7 +326,7 @@ defmodule Taiichi.RunsTest do
     end
 
     test "needs an Artifact on a single next", %{run: run, scope: scope} do
-      assert Runs.current_step(Runs.get_run!(run.id)).artifact_required
+      assert Runs.current_operation(Runs.get_run!(run.id)).artifact_required
 
       assert complete_open_operation(scope, run.id, %{"artifact" => " "}) ==
                {:error, :station_artifact_required}
@@ -387,7 +387,7 @@ defmodule Taiichi.RunsTest do
 
       assert {:ok, "implement"} = complete_open_operation(scope, run.id, %{})
 
-      assert Runs.current_step(Runs.get_run!(run.id)).rework == ["rejected"]
+      assert Runs.current_operation(Runs.get_run!(run.id)).rework == ["rejected"]
 
       assert complete_open_operation(scope, run.id, %{"disposition" => "rejected"}) ==
                {:error, :artifact_required}
@@ -407,7 +407,7 @@ defmodule Taiichi.RunsTest do
       assert {:ok, "implement"} =
                complete_open_operation(scope, run.id, %{"disposition" => "quick"})
 
-      assert Runs.current_step(Runs.get_run!(run.id)).rework == []
+      assert Runs.current_operation(Runs.get_run!(run.id)).rework == []
 
       assert {:ok, "design"} =
                complete_open_operation(scope, run.id, %{"disposition" => "rejected"})

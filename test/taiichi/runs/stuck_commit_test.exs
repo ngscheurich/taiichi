@@ -76,7 +76,7 @@ defmodule Taiichi.Runs.StuckCommitTest do
 
   defp current(run) do
     Runs.agent_running?(run.id)
-    Runs.current_step(Runs.get_run!(run.id))
+    Runs.current_operation(Runs.get_run!(run.id))
   end
 
   # `FakeInference` waits for the commit, which does not end.

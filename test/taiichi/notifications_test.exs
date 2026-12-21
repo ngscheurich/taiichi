@@ -133,7 +133,7 @@ defmodule Taiichi.NotificationsTest do
     FakeInference.succeed(agent)
   end
 
-  defp current(run), do: Runs.current_step(Runs.get_run!(run.id))
+  defp current(run), do: Runs.current_operation(Runs.get_run!(run.id))
 
   test "each waiting Inspection notifies, without the Agent's work", context do
     {run, agent, request} = start_agent(context)

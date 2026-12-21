@@ -55,7 +55,7 @@ defmodule Taiichi.Runs.AndonTest do
   # Asked after the Run's process, which answers once it has handled what came before.
   defp andon(run) do
     Runs.agent_running?(run.id)
-    Runs.current_step(Runs.get_run!(run.id)).andon
+    Runs.current_operation(Runs.get_run!(run.id)).andon
   end
 
   defp restart do
@@ -284,7 +284,7 @@ defmodule Taiichi.Runs.AndonTest do
     assert andon(run).cause =~ "without submitting"
   end
 
-  defp open_operation_id(run), do: Runs.current_step(Runs.get_run!(run.id)).operation_id
+  defp open_operation_id(run), do: Runs.current_operation(Runs.get_run!(run.id)).operation_id
 
   defp stop(context, run), do: Runs.stop_agent(context.scope, run.id, open_operation_id(run))
 
@@ -426,7 +426,7 @@ defmodule Taiichi.Runs.AndonTest do
     FakeInference.finish(agent, {:shutdown, :session_not_found})
 
     assert andon(run)
-    assert Runs.current_step(Runs.get_run!(run.id)).session_id == nil
+    assert Runs.current_operation(Runs.get_run!(run.id)).session_id == nil
 
     assert Runs.retry_agent(context.scope, run.id, andon(run).id, :resume) ==
              {:error, :no_session}

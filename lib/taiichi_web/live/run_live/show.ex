@@ -514,7 +514,11 @@ defmodule TaiichiWeb.RunLive.Show do
   end
 
   attr :run, :any, required: true
-  attr :current, :map, required: true, doc: "the current step, with an Andon"
+
+  attr :current, :map,
+    required: true,
+    doc: "as `Runs.current_operation/1` returns it, with an Andon"
+
   attr :form, :any, required: true
   attr :note_form, :any, required: true
 
@@ -738,7 +742,7 @@ defmodule TaiichiWeb.RunLive.Show do
   defp load_run(socket) do
     agent_running? = Runs.agent_running?(socket.assigns.run.id)
     run = Runs.get_run!(socket.assigns.run.id)
-    current = Runs.current_step(run)
+    current = Runs.current_operation(run)
 
     # Whoever takes over from a stopped Agent goes on from its draft.
     prefill = (current.andon && current.draft) || ""

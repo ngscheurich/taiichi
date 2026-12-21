@@ -82,7 +82,7 @@ defmodule Taiichi.DataCase do
 
   @doc "Completes the Run's open Operation, whichever it is."
   def complete_open_operation(scope, run_id, params) do
-    operation_id = Taiichi.Runs.current_step(Taiichi.Runs.get_run!(run_id)).operation_id
+    operation_id = Taiichi.Runs.current_operation(Taiichi.Runs.get_run!(run_id)).operation_id
     Taiichi.Runs.complete_operation(scope, run_id, operation_id, params)
   end
 
