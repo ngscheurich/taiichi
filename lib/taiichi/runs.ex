@@ -185,6 +185,8 @@ defmodule Taiichi.Runs do
   Subscribes the caller to a Run. It receives:
 
   - `{:activity, %Activity{}}`: the Run's Agent did something, now stored;
+  - `:run_changed`: anything else about the Run may have changed, such as its Station or
+    whether an Agent works, so load it again. It may come without a change.
   """
   def subscribe(run_id), do: Phoenix.PubSub.subscribe(Taiichi.PubSub, topic(run_id))
 
