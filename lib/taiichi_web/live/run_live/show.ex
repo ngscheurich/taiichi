@@ -46,7 +46,11 @@ defmodule TaiichiWeb.RunLive.Show do
         <span>This Task's file is missing from the Task directory. The Run continues.</span>
       </div>
 
-      <section class="rounded-box border border-base-300 p-6">
+      <section
+        id="current-station"
+        tabindex="-1"
+        class="scroll-mt-4 rounded-box border border-base-300 p-6 outline-none"
+      >
         <p class="text-xs uppercase tracking-wide opacity-60">Current Station</p>
         <h2 id="run-station" class="mt-1 font-mono text-xl font-semibold">{@current.station}</h2>
         <p :if={@current.description} id="run-station-description" class="mt-2 text-sm">
@@ -412,9 +416,15 @@ defmodule TaiichiWeb.RunLive.Show do
         {:noreply, put_flash(socket, :error, error_message(reason))}
 
       _decided ->
-        {:noreply, socket |> clear_flash() |> load_run()}
+        {:noreply, socket |> clear_flash() |> load_run() |> show_agent_at_work(decision)}
     end
   end
+
+  # The Inspection was below it, and is gone.
+  defp show_agent_at_work(socket, {:request_changes, _feedback}),
+    do: push_event(socket, "go-to", %{id: "current-station"})
+
+  defp show_agent_at_work(socket, _decision), do: socket
 
   # Keeps what is typed, so that a live update does not render over it.
   defp keep_inspection_form(socket, key, params, name) do

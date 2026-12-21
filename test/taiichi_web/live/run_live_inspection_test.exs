@@ -176,8 +176,12 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     view |> form("#request-changes-form", feedback: %{feedback: " "}) |> render_submit()
     assert has_element?(view, "#flash-error", "Say what to change")
     refute_received {:agent_started, _, _}
+    refute_push_event(view, "go-to", _, 0)
 
     view |> form("#request-changes-form", feedback: %{feedback: "Mind *it*"}) |> render_submit()
+    # The form was far below what now shows the Agent at work.
+    assert_push_event(view, "go-to", %{id: "current-station"})
+    assert has_element?(view, "#current-station #stop-agent")
     context = next_agent(context)
     assert context.request.input =~ "Mind *it*"
 
