@@ -307,7 +307,8 @@ defmodule Taiichi.Runs do
   `{:error, :agent_running}` while an Agent works on it. Returns
   `{:error, :inspection_waiting}` when its Agent's work waits for an Inspection, which
   `decide_inspection/4` decides, and `{:error, {:agent_left_running, os_pids}}` while
-  something of an earlier Agent may still write to the worktree.
+  something of an earlier Agent may still write to the worktree. At an agent Station it
+  returns `{:error, :andon_not_stored}` unless an Andon stops the Run.
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"disposition"`, which a Station with several successors requires
   (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also

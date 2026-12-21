@@ -82,11 +82,22 @@ defmodule TaiichiWeb.RunLive.Show do
           </button>
         </div>
 
-        <.completion_form
+        <p
           :if={
-            @run.status == :active && !@agent_running? && is_nil(@current.andon) &&
+            @run.status == :active && @current.agent && !@agent_running? && is_nil(@current.andon) &&
               is_nil(@current.inspection)
           }
+          id="andon-pending"
+          role="status"
+          class="mt-4 text-sm"
+        >
+          <span class="font-mono">{@current.agent}</span>
+          is not working, and Taiichi could not store why yet. It keeps trying.
+        </p>
+
+        <%!-- After an Agent, the Andon and the Inspection have a form of their own. --%>
+        <.completion_form
+          :if={@run.status == :active && is_nil(@current.agent)}
           form={@form}
           current={@current}
           class="mt-6"
@@ -667,6 +678,10 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message(:artifact_required), do: "Rework needs an Artifact saying why."
   defp error_message(:station_artifact_required), do: "This Station needs an Artifact."
   defp error_message(:agent_running), do: "The Agent is still working on this Operation."
+
+  defp error_message(:andon_not_stored),
+    do: "Taiichi has not stored yet why the Agent stopped. Try again in a moment."
+
   defp error_message(:inspection_waiting), do: "This Operation now waits for an Inspection."
   defp error_message(:feedback_required), do: "Say what to change."
 

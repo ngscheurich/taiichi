@@ -156,6 +156,30 @@ defmodule Taiichi.Runs.AndonTest do
     assert andon(run).cause =~ "git switch taiichi/run-#{run.id}"
   end
 
+  test "an Andon that cannot be stored is tried again, and nobody passes it by", context do
+    run = start(context)
+    assert_receive {:agent_started, agent, _request}
+    Runs.subscribe(run.id)
+
+    Repo.query!("""
+    CREATE TRIGGER refuse BEFORE INSERT ON andons BEGIN SELECT RAISE(ABORT, 'refused'); END
+    """)
+
+    FakeInference.finish(agent, {:shutdown, :boom})
+
+    # Open pages stop showing the Agent as working.
+    assert_receive :run_changed
+    assert andon(run) == nil
+    refute Runs.agent_running?(run.id)
+    mine = %{"artifact" => "Mine"}
+    assert complete_open_operation(context.scope, run.id, mine) == {:error, :andon_not_stored}
+
+    Repo.query!("DROP TRIGGER refuse")
+    assert_receive :run_changed, 5000
+    assert andon(run).cause =~ "boom"
+    assert complete_open_operation(context.scope, run.id, mine) == {:ok, "implement"}
+  end
+
   test "an Agent that cannot start is an Andon, and does not start on the next boot", context do
     task = Path.join(context.project.task_dir, "fix.md")
     File.rm!(task)

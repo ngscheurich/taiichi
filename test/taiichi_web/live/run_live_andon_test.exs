@@ -140,6 +140,21 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     assert has_element?(view, "#andon")
   end
 
+  test "offers no way past an Andon that is not stored yet", context do
+    %{view: view, agent: agent} = context
+
+    Taiichi.Repo.query!("""
+    CREATE TRIGGER refuse BEFORE INSERT ON andons BEGIN SELECT RAISE(ABORT, 'refused'); END
+    """)
+
+    FakeInference.finish(agent, {:shutdown, :boom})
+
+    assert has_element?(view, "#andon-pending")
+    refute has_element?(view, "#agent-running")
+    refute has_element?(view, "#complete-operation-form")
+    Taiichi.Repo.query!("DROP TRIGGER refuse")
+  end
+
   test "scraps the stopped Run", context do
     %{view: view} = context
     stop_with_session(context)

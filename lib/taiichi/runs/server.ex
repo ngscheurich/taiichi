@@ -32,6 +32,9 @@ defmodule Taiichi.Runs.Server do
   # before it takes down every other Run's.
   @max_resumes 2
 
+  # Milliseconds until an Andon that could not be stored is tried again.
+  @andon_retry 1000
+
   # Queued on every arrival at a Station, ahead of any other event.
   @start_agent {:next_event, :internal, :start_agent}
 
@@ -191,6 +194,7 @@ defmodule Taiichi.Runs.Server do
     # An Inspection is decided by its id, so that a page which does not show it
     # cannot complete the Operation past it.
     with nil <- waiting_inspection(data),
+         :ok <- check_andon_stored(data, station),
          :ok <- check_left_running(data) do
       complete(data, station, {:caller, from}, operator, params)
     else
@@ -261,6 +265,13 @@ defmodule Taiichi.Runs.Server do
       %Inspection{id: ^id} = inspection -> decide(data, station, from, inspection, user, decision)
       _none_or_another -> fail(data, station, {:caller, from}, :stale_inspection)
     end
+  end
+
+  # Nothing else can have happened to the Operation: only an Andon or an Inspection
+  # lets a person act on it, short of scrapping the Run.
+  def handle_event(:info, {:store_andon, andon, reason}, station, data) do
+    store_and_announce(data, station, andon, reason)
+    :keep_state_and_data
   end
 
   # The end of a port (from running git) and anything from an earlier Agent.
@@ -513,10 +524,18 @@ defmodule Taiichi.Runs.Server do
   defp raised(kind, reason, stacktrace),
     do: {:raised, Exception.format_banner(kind, reason, stacktrace)}
 
+  # Without an Agent at work, a person completes the Operation of an agent Station
+  # only from an Andon (or an Inspection, which has a way of its own).
+  defp check_andon_stored(data, station) do
+    if Definition.agent(data.definition, station) && is_nil(open_andon(data)),
+      do: {:error, :andon_not_stored},
+      else: :ok
+  end
+
   # Stops the Run, with the cause persisted before anyone hears of it. Whoever
-  # should know of an Andon is told here. One that cannot be stored is only
-  # logged: the Operation then still looks like one with an Agent at work, which
-  # is resumed when this process restarts.
+  # should know of an Andon is told here. One that cannot be stored is tried again,
+  # unless its Agent still works, as when Stop fails. Until then the Operation looks
+  # like one with an Agent at work, which is resumed when this process restarts.
   defp raise_andon(data, station, reason, provider \\ nil, redact \\ & &1) do
     andon = %Andon{
       operation_id: data.operation_id,
@@ -531,9 +550,22 @@ defmodule Taiichi.Runs.Server do
       )
     end
 
-    with {:ok, _} <- store_andon(data, andon, reason) do
-      Runs.broadcast(data.run_id, :run_changed)
-      Notifications.notify(data.run_id, station, {:andon, andon.cause})
+    store_and_announce(data, station, andon, reason)
+  end
+
+  defp store_and_announce(data, station, andon, reason) do
+    case store_andon(data, andon, reason) do
+      {:ok, _} ->
+        Runs.broadcast(data.run_id, :run_changed)
+        Notifications.notify(data.run_id, station, {:andon, andon.cause})
+
+      {:error, error} ->
+        if is_nil(data.agent) do
+          Process.send_after(self(), {:store_andon, andon, reason}, @andon_retry)
+          Runs.broadcast(data.run_id, :run_changed)
+        end
+
+        {:error, error}
     end
   end
 
