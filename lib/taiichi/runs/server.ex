@@ -26,7 +26,7 @@ defmodule Taiichi.Runs.Server do
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
   alias Taiichi.{Inference, Projects, Repo, Runs, Tasks}
-  alias Taiichi.Runs.{AgentInput, Artifact, Run, Operation, Worktree}
+  alias Taiichi.Runs.{Activity, AgentInput, Artifact, Run, Operation, Worktree}
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -151,7 +151,11 @@ defmodule Taiichi.Runs.Server do
          {:ok, request} <- build_request(data, station, name),
          {:ok, _} <- store_on_operation(data, agent_started_at: DateTime.utc_now(:second)),
          {:ok, pid} <- provider.start_link(request) do
-      {:keep_state, %{data | agent: %{pid: pid, provider: provider, name: name, result: nil}}}
+      # A function, so that a crash report of this state does not show the token.
+      redact = &String.replace(&1, request.mcp_token, "[MCP token]")
+
+      {:keep_state,
+       %{data | agent: %{pid: pid, provider: provider, name: name, result: nil, redact: redact}}}
     else
       {:error, reason} ->
         log_stopped(data, station, name, reason)
@@ -221,7 +225,13 @@ defmodule Taiichi.Runs.Server do
     {:keep_state, put_in(data.agent.result, result)}
   end
 
-  defp handle_agent_event({:activity, _activity}, _data), do: :keep_state_and_data
+  defp handle_agent_event({:activity, event}, data) do
+    if activity = Activity.from_event(event, data.agent.redact) do
+      persist(fn -> Repo.insert(%{activity | operation_id: data.operation_id}) end)
+    end
+
+    :keep_state_and_data
+  end
 
   defp check_finished(:normal, %{error?: false}), do: :ok
   defp check_finished(:normal, nil), do: {:error, :no_result}

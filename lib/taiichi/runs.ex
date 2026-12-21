@@ -13,7 +13,7 @@ defmodule Taiichi.Runs do
   alias Taiichi.Accounts.Scope
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
-  alias Taiichi.Runs.{Run, Server, Operation, Worktree}
+  alias Taiichi.Runs.{Activity, Run, Server, Operation, Worktree}
 
   @doc """
   Starts a Run of the Task at `task_path` on the Factory's latest Factory
@@ -121,6 +121,21 @@ defmodule Taiichi.Runs do
     Run
     |> Repo.get!(id)
     |> Repo.preload(operations: [:operator, :artifact], factory_version: :factory)
+  end
+
+  @doc """
+  Lists the latest things the Operation's Agent did, oldest first: at most
+  `:limit` (default 100), and only those before the Activity with id `:before`.
+  """
+  def list_activities(operation_id, opts \\ []) do
+    query =
+      from a in Activity,
+        where: a.operation_id == ^operation_id,
+        order_by: [desc: a.id],
+        limit: ^Keyword.get(opts, :limit, 100)
+
+    query = if id = opts[:before], do: where(query, [a], a.id < ^id), else: query
+    query |> Repo.all() |> Enum.reverse()
   end
 
   @doc """
