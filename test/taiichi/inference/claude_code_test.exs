@@ -300,6 +300,53 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     assert_receive {:EXIT, ^agent, {:shutdown, :session_not_found}}, 5000
   end
 
+  # The first Agent works until the file `release` exists.
+  @overlapping """
+  case "$*" in
+    *--resume*) if [ -e working ]; then touch overlap; fi ;;
+    *)
+      touch working
+      echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working"}]}}'
+      while [ ! -e release ]; do sleep 0.05; done
+      rm working
+      ;;
+  esac
+  echo '#{@connected}'
+  echo '#{@result}'
+  """
+
+  defp start_working(context) do
+    stub_claude(context.tmp_dir, @overlapping)
+    agent = start(context.worktree)
+    assert_receive {:inference, ^agent, {:session, session_id}}
+    assert_receive {:inference, ^agent, {:activity, {:message, "Working"}}}, 5000
+    on_exit(fn -> File.touch!(Path.join(context.worktree, "release")) end)
+    {agent, session_id}
+  end
+
+  test "waits to resume a session until the claude still in it has ended", context do
+    {earlier, session_id} = start_working(context)
+
+    resumed = start(context.worktree, resume: session_id)
+    refute_receive {:inference, ^resumed, {:result, _}}, 700
+    File.touch!(Path.join(context.worktree, "release"))
+
+    assert_receive {:EXIT, ^earlier, :normal}, 5000
+    assert_receive {:EXIT, ^resumed, :normal}, 5000
+    refute File.exists?(Path.join(context.worktree, "overlap"))
+  end
+
+  test "gives up on a session that another claude keeps using", context do
+    {_earlier, session_id} = start_working(context)
+    Application.put_env(:taiichi, :claude_session_wait, 300)
+    on_exit(fn -> Application.delete_env(:taiichi, :claude_session_wait) end)
+
+    resumed = start(context.worktree, resume: session_id)
+
+    assert_receive {:EXIT, ^resumed, {:shutdown, :session_in_use}}, 5000
+    refute File.exists?(Path.join(context.worktree, "overlap"))
+  end
+
   test "describes its failures for a person" do
     for {reason, texts} <- [
           {{:claude_exit, {:status, 3}, "Overloaded"}, ["status 3", "Overloaded"]},
@@ -308,7 +355,8 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
           {{:mcp_not_connected, "failed"}, ["MCP", "failed"]},
           {{:not_found, "claude"}, ["`claude`", "not found"]},
           {{:not_started, "no such directory"}, ["no such directory"]},
-          {:session_not_found, ["session", "no longer"]}
+          {:session_not_found, ["session", "no longer"]},
+          {:session_in_use, ["session", "still working"]}
         ],
         text <- texts do
       assert ClaudeCode.describe_failure(reason) =~ text

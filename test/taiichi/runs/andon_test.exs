@@ -148,13 +148,13 @@ defmodule Taiichi.Runs.AndonTest do
     assert andon(start(context)).cause =~ "No Inference provider"
   end
 
-  test "an Agent that was working when the Run's process died is an Andon", context do
+  test "an Agent interrupted before it had a session is an Andon", context do
     run = start(context)
     assert_receive {:agent_started, _agent, _request}
 
     restart()
 
-    assert andon(run).cause =~ "restarted"
+    assert andon(run).cause =~ "none to resume"
     refute_received {:agent_started, _, _}
   end
 
@@ -183,6 +183,7 @@ defmodule Taiichi.Runs.AndonTest do
   test "an Agent waiting for an Inspection is no Andon, also after a restart", context do
     run = start(context, factory("Inspected", @inspected))
     assert_receive {:agent_started, agent, request}
+    FakeInference.emit(agent, {:session, "session-1"})
     submit(request, "Look at this")
     FakeInference.succeed(agent)
     assert andon(run) == nil

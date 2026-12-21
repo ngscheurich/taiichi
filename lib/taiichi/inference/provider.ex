@@ -13,7 +13,10 @@ defmodule Taiichi.Inference.Provider do
   `{:shutdown, :session_not_found}` when the session in `Request.resume` does not
   exist, so that nobody is offered to resume it again.
 
-  When the caller dies, so must the Agent and everything it started.
+  When the caller dies, so must the Agent and everything it started. That may take
+  a moment, and the Run may already be resuming the session: a provider given a
+  `Request.resume` must not start the Agent until nothing else works in that
+  session, not even something an earlier Taiichi started.
   """
 
   alias Taiichi.Inference.Request

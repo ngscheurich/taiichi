@@ -94,7 +94,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
   - the **Agent** exits with an error;
   - it exits without an **Artifact** at a **Station** whose `artifact` is `required`;
   - it cannot start, or its worktree cannot be committed;
-  - Taiichi restarted while it was working, until automatic resume exists, and then when that fails;
+  - Taiichi restarted while it was working and its session cannot be resumed automatically (see [Engine](#engine));
   - a person presses **Stop** on a running **Agent**.
 - There is no automatic timeout.
 - From an **Andon**, a person can:
@@ -109,6 +109,10 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 - Each running **Agent** is an OS process supervised from the **Run**'s process, started with [erlexec](https://hex.pm/packages/erlexec) in its own process group so its children die with it.
 - On boot, an **Operation** whose **Agent** was running resumes its session automatically. If the resume fails, it is an **Andon**.
+  - The **Agent** gets a new token and a message saying that it was interrupted. Its draft is kept.
+  - It is an **Andon** without a resume when no session was stored, because Taiichi cannot tell what the **Agent** had done, or when the **Operation** was already resumed twice since a person last retried it, so that an **Agent** that takes Taiichi down does not do so for ever.
+  - A resume waits until the earlier Agent process is gone, so that two never work in one worktree.
+  - All interrupted **Agents** resume at once. Each `claude` took up to 170 MB in a smoke test.
 - Each **Operation** stores its **Agent**'s session id, its activity (messages, tool calls, denials) and the cost reported at the end. The **Run** view streams the activity live.
 
 ## Providers

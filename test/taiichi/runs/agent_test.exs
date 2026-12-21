@@ -200,7 +200,7 @@ defmodule Taiichi.Runs.AgentTest do
       end)
 
     refute_received {:agent_started, _, _}
-    assert log =~ "restarted while the Agent was working"
+    assert log =~ "none to resume"
 
     assert {:ok, "implement"} =
              complete_open_operation(context.scope, run.id, %{"artifact" => "Mine"})

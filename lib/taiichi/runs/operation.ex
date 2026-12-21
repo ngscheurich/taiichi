@@ -14,7 +14,8 @@ defmodule Taiichi.Runs.Operation do
   Operation with the first but not the second had an Agent at work when Taiichi
   last wrote it. With both, it has an open Andon or its Agent finished and waits
   for an Inspection. `session_id` and `cost_usd` are the Agent's, as its provider
-  reported them.
+  reported them. `resume_count` is how often a restart has resumed the Agent since
+  it was started or a person retried it.
   """
   use Ecto.Schema
 
@@ -29,6 +30,7 @@ defmodule Taiichi.Runs.Operation do
     field :agent_ended_at, :utc_datetime
     field :session_id, :string
     field :cost_usd, :float
+    field :resume_count, :integer, default: 0
 
     belongs_to :run, Taiichi.Runs.Run
     belongs_to :operator, Taiichi.Accounts.User

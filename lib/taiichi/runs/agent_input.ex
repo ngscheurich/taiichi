@@ -44,6 +44,23 @@ defmodule Taiichi.Runs.AgentInput do
     |> Enum.join("\n\n")
   end
 
+  @doc """
+  The message that resumes the session of an Agent that a restart of Taiichi
+  interrupted. `note` is the person's note from the last retry, or nil: the restart
+  may have come before the Agent read it.
+  """
+  def resume_interrupted(%Definition{} = definition, station, note) do
+    [
+      "Taiichi restarted and interrupted your work at the Station `#{station}`. " <>
+        "Your worktree is as you left it, but a command that was running was cut off. " <>
+        "Check its state, then continue where you left off.",
+      section("The last note from a person, which you may have seen", note),
+      section("Your Artifact", artifact_instructions(definition, station))
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
+  end
+
   defp artifact_instructions(definition, station) do
     rule =
       if Definition.artifact_required?(definition, station),

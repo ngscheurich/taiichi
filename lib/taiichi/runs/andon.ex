@@ -39,6 +39,16 @@ defmodule Taiichi.Runs.Andon do
   defp describe(:interrupted, _provider),
     do: "Taiichi, or this Run's process, restarted while the Agent was working."
 
+  defp describe(:interrupted_without_session, _provider) do
+    "Taiichi, or this Run's process, restarted before the Agent had reported its session, " <>
+      "so there is none to resume."
+  end
+
+  defp describe({:interrupted_again, count}, _provider) do
+    "Taiichi, or this Run's process, keeps restarting while the Agent works. " <>
+      "It was resumed #{count} times and is not resumed again."
+  end
+
   defp describe(:no_inference_provider, _provider), do: "No Inference provider is configured."
   defp describe(:no_worktree, _provider), do: "This Run has no worktree for an Agent to work in."
 

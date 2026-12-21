@@ -23,6 +23,11 @@ defmodule Taiichi.Inference.ClaudeCode do
   # commands, which run outside its process group; killed, it leaves them behind.
   @kill_timeout 10
 
+  # Milliseconds to wait for an earlier `claude` in the session to resume, and
+  # between looks. Longer than it takes one to be ended by @kill_timeout.
+  @session_wait 20_000
+  @session_poll 200
+
   @impl Taiichi.Inference.Provider
   def start_link(%Request{} = request), do: GenServer.start_link(__MODULE__, {request, self()})
 
@@ -35,6 +40,9 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   def describe_failure({:mcp_not_connected, status}),
     do: "claude could not connect to Taiichi's MCP endpoint (#{status})."
+
+  def describe_failure(:session_in_use),
+    do: "Another claude process is still working in the Agent's session."
 
   def describe_failure(:session_not_found), do: "claude no longer has the Agent's session."
 
@@ -76,11 +84,14 @@ defmodule Taiichi.Inference.ClaudeCode do
 
     case System.find_executable(name) do
       nil -> {:stop, {:shutdown, {:not_found, name}}, state}
-      executable -> launch(executable, request, state)
+      executable -> launch_alone(executable, request, state, now() + session_wait())
     end
   end
 
   @impl GenServer
+  def handle_info({:launch_alone, executable, request, deadline}, state),
+    do: launch_alone(executable, request, state, deadline)
+
   def handle_info({:stdout, os_pid, chunk}, %{os_pid: os_pid} = state) do
     {lines, [rest]} = (state.buffer <> chunk) |> String.split("\n") |> Enum.split(-1)
     state = %{state | buffer: rest}
@@ -113,6 +124,34 @@ defmodule Taiichi.Inference.ClaudeCode do
     if state.os_pid && !state.group_gone?, do: stop_claude(state.os_pid)
     remove_mcp_config(state)
   end
+
+  # When Taiichi or a Run's process dies, its `claude` ends a little later. Two in
+  # one session would work in the same worktree and mix up their conversation.
+  defp launch_alone(executable, request, state, deadline) do
+    cond do
+      is_nil(request.resume) or not session_in_use?(request.resume) ->
+        launch(executable, request, state)
+
+      now() >= deadline ->
+        {:stop, {:shutdown, :session_in_use}, state}
+
+      true ->
+        message = {:launch_alone, executable, request, deadline}
+        Process.send_after(self(), message, @session_poll)
+        {:noreply, state}
+    end
+  end
+
+  # Session ids are unique, so the arguments of a process identify it, also one
+  # that an earlier Taiichi started.
+  defp session_in_use?(session_id) do
+    {processes, 0} = System.cmd("ps", ~w(-A -ww -o args=))
+    String.contains?(processes, ["--session-id #{session_id}", "--resume #{session_id}"])
+  end
+
+  defp session_wait, do: Application.get_env(:taiichi, :claude_session_wait, @session_wait)
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp launch(executable, request, state) do
     session_id = request.resume || Ecto.UUID.generate()

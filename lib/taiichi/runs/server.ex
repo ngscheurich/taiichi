@@ -12,10 +12,20 @@ defmodule Taiichi.Runs.Server do
   as a linked process. The Agent's clean exit completes the Operation with its
   draft, unless the Station asks for an Inspection. Any other end is an Andon
   (`raise_andon/5`): the Operation stays open and the Run stopped until a person
-  retries the Agent, completes the Operation or scraps the Run. A Run's process
-  that restarts starts an Agent only for an Operation that never had one.
+  retries the Agent, completes the Operation or scraps the Run.
+
+  A Run's process that restarts starts the Agent of an Operation that never had
+  one, and resumes the session of an Agent that was at work, at most
+  `@max_resumes` times until a person retries it. All interrupted Agents resume
+  at once on boot, each with the memory its provider needs.
   """
   @behaviour :gen_statem
+
+  # How often an Operation's Agent is resumed without a person asking. A third
+  # restart in quick succession is the last that `Taiichi.Runs.Supervisor`
+  # accepts, so an Agent that takes its Run's process down each time is stopped
+  # before it takes down every other Run's.
+  @max_resumes 2
 
   # Queued on every arrival at a Station, ahead of any other event.
   @start_agent {:next_event, :internal, :start_agent}
@@ -220,9 +230,46 @@ defmodule Taiichi.Runs.Server do
 
       # Its Agent died with the process before this one.
       true ->
-        raise_andon(data, station, :interrupted)
-        :keep_state_and_data
+        {:keep_state, resume_interrupted(data, station, name, operation)}
     end
+  end
+
+  # Without a session there is nothing to resume, and a fresh start is left to a
+  # person: Taiichi cannot tell what the lost session did, and starting fresh
+  # discards the draft. The provider reports the session before it does any work,
+  # so this is rare.
+  defp resume_interrupted(data, station, _name, %{session_id: nil}) do
+    raise_andon(data, station, :interrupted_without_session)
+    data
+  end
+
+  defp resume_interrupted(data, station, _name, %{resume_count: count})
+       when count >= @max_resumes do
+    raise_andon(data, station, {:interrupted_again, count})
+    data
+  end
+
+  # Counted before the Agent starts, so that no crash goes uncounted.
+  defp resume_interrupted(data, station, name, operation) do
+    case store_on_operation(data, resume_count: operation.resume_count + 1) do
+      {:ok, _} ->
+        message = AgentInput.resume_interrupted(data.definition, station, last_note(data))
+        start_agent(data, station, name, {operation.session_id, message})
+
+      {:error, _reason} ->
+        raise_andon(data, station, :interrupted)
+        data
+    end
+  end
+
+  defp last_note(data) do
+    Repo.one(
+      from a in Andon,
+        where: a.operation_id == ^data.operation_id,
+        order_by: [desc: a.id],
+        limit: 1,
+        select: a.note
+    )
   end
 
   # Starts an Agent and returns the data that holds it. `resume` is
@@ -270,7 +317,7 @@ defmodule Taiichi.Runs.Server do
   # Stops the Run, with the cause persisted before anyone hears of it. Whoever
   # should know of an Andon is told here. One that cannot be stored is only
   # logged: the Operation then still looks like one with an Agent at work, which
-  # is an Andon when this process restarts.
+  # is resumed when this process restarts.
   defp raise_andon(data, station, reason, provider \\ nil, redact \\ & &1) do
     andon = %Andon{
       operation_id: data.operation_id,
@@ -319,7 +366,7 @@ defmodule Taiichi.Runs.Server do
   # could otherwise pass for its own.
   defp persist_retry(data, andon, how, note) do
     now = DateTime.utc_now(:second)
-    started = [agent_started_at: now, agent_ended_at: nil]
+    started = [agent_started_at: now, agent_ended_at: nil, resume_count: 0]
     started = if how == :fresh, do: [session_id: nil, draft: nil] ++ started, else: started
 
     Multi.new()
