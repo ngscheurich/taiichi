@@ -7,6 +7,8 @@ defmodule Taiichi.Application do
 
   @impl true
   def start(_type, _args) do
+    Taiichi.Inference.clean_up()
+
     children =
       [
         TaiichiWeb.Telemetry,

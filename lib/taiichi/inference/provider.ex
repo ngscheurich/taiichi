@@ -55,6 +55,12 @@ defmodule Taiichi.Inference.Provider do
   @callback left_running(worktree_path :: String.t()) :: [String.t()]
 
   @doc """
+  Removes the files that a Taiichi which was killed left behind, but not those of
+  another that still runs. Called once at boot, before any Agent starts.
+  """
+  @callback clean_up() :: :ok
+
+  @doc """
   Says for a person what the provider's own failure means: the `reason` in an
   exit with `{:shutdown, reason}` or in `{:error, reason}` from `start_link/1`.
   """

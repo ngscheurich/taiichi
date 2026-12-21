@@ -64,6 +64,9 @@ defmodule Taiichi.FakeInference do
   def left_running(_worktree_path), do: Application.get_env(:taiichi, :fake_left_running, [])
 
   @impl Taiichi.Inference.Provider
+  def clean_up, do: :ok
+
+  @impl Taiichi.Inference.Provider
   def describe_failure(reason), do: "The fake Agent failed: #{inspect(reason)}"
 
   @impl GenServer

@@ -465,6 +465,52 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     ClaudeCode.stop(agent)
   end
 
+  # A hard kill of Taiichi leaves the file of an Agent that was just starting.
+  test "cleans up the MCP configs of a Taiichi that is gone, but of no other", context do
+    tmp = System.get_env("TMPDIR")
+    System.put_env("TMPDIR", context.tmp_dir)
+
+    on_exit(fn ->
+      if tmp, do: System.put_env("TMPDIR", tmp), else: System.delete_env("TMPDIR")
+    end)
+
+    stub_claude(context.tmp_dir, """
+    while [ "$1" != --mcp-config ]; do shift; done
+    dirname "$2" > config_dir
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working"}]}}'
+    sleep 300
+    """)
+
+    agent = start(context.worktree)
+    assert_receive {:inference, ^agent, {:activity, {:message, "Working"}}}, 5000
+    ours = context.worktree |> Path.join("config_dir") |> File.read!() |> String.trim()
+    assert ours =~ System.pid()
+
+    {gone, 0} = System.cmd("sh", ["-c", "echo $$"])
+    port = Port.open({:spawn_executable, "/bin/sleep"}, args: ["300"])
+    {:os_pid, running} = Port.info(port, :os_pid)
+    on_exit(fn -> System.cmd("kill", ["#{running}"], stderr_to_stdout: true) end)
+
+    left = String.replace(ours, System.pid(), String.trim(gone))
+    others = String.replace(ours, System.pid(), "#{running}")
+    unknown = Path.join(context.tmp_dir, "taiichi-mcp-" <> Ecto.UUID.generate())
+
+    for dir <- [left, others, unknown] do
+      File.mkdir!(dir)
+      File.write!(Path.join(dir, "mcp.json"), "{}")
+    end
+
+    ClaudeCode.clean_up()
+
+    refute File.exists?(left)
+    assert File.exists?(others)
+    assert File.exists?(unknown)
+
+    # A new Taiichi may get the process id of the one before it, as in a container.
+    refute File.exists?(ours)
+    ClaudeCode.stop(agent)
+  end
+
   test "fails when claude is not installed", context do
     Application.put_env(:taiichi, :claude_executable, "no-such-claude")
     on_exit(fn -> Application.delete_env(:taiichi, :claude_executable) end)

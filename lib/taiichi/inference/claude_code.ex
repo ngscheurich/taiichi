@@ -25,6 +25,9 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   @marker "TAIICHI_AGENT_OF"
 
+  # Begins the name of a private directory for an MCP config.
+  @config_dir "taiichi-mcp-"
+
   @tools %{
     "read_repo" => ["Read", "Glob", "Grep"],
     "write_repo" => ["Edit", "Write"],
@@ -45,6 +48,21 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   @impl Taiichi.Inference.Provider
   def stop(agent), do: GenServer.stop(agent, :normal, :infinity)
+
+  # The name of a config's directory has the id of the Taiichi that made it. At boot, one
+  # with this Taiichi's own id is from an earlier process with the same id. An id that
+  # something else has taken over since only keeps the directory until a later boot.
+  @impl Taiichi.Inference.Provider
+  def clean_up do
+    for dir <- Path.wildcard(Path.join(System.tmp_dir!(), @config_dir <> "*")),
+        [_, pid] <- [Regex.run(~r/^#{@config_dir}(\d+)-[0-9a-f-]{36}$/, Path.basename(dir))],
+        pid == System.pid() or not running?(pid),
+        do: File.rm_rf(dir)
+
+    :ok
+  end
+
+  defp running?(pid), do: match?({_, 0}, System.cmd("ps", ["-p", pid]))
 
   @impl Taiichi.Inference.Provider
   def left_running(worktree_path), do: find_processes([mark(worktree_path)])
@@ -271,7 +289,8 @@ defmodule Taiichi.Inference.ClaudeCode do
   # Other users can read a process's arguments, so the token goes in a file. The
   # directory is made private before the file exists.
   defp write_mcp_config(token) do
-    dir = Path.join(System.tmp_dir!(), "taiichi-mcp-#{Ecto.UUID.generate()}")
+    name = "#{@config_dir}#{System.pid()}-#{Ecto.UUID.generate()}"
+    dir = Path.join(System.tmp_dir!(), name)
     File.mkdir!(dir)
     File.chmod!(dir, 0o700)
 
