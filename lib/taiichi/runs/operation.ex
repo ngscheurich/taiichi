@@ -44,6 +44,27 @@ defmodule Taiichi.Runs.Operation do
     timestamps(type: :utc_datetime, updated_at: false)
   end
 
+  @doc "The changes to an Operation as its Agent starts, or resumes, at `now`."
+  def agent_started(now \\ DateTime.utc_now(:second)),
+    do: [agent_started_at: now, agent_ended_at: nil]
+
+  @doc "As `agent_started/1`, when a person asked for it. Restarts are counted from there."
+  def agent_started_by_person(now \\ DateTime.utc_now(:second)),
+    do: agent_started(now) ++ [resume_count: 0]
+
+  @doc """
+  The changes to an Operation once its Agent has ended. Whatever is left of the
+  Agent can then no longer submit anything.
+  """
+  def agent_ended(now \\ DateTime.utc_now(:second)), do: [agent_ended_at: now, token_hash: nil]
+
+  @doc """
+  The changes to an Operation whose Agent starts over in a new session. It does not
+  know the earlier one's draft, which could otherwise pass for its own.
+  """
+  def fresh_session(%__MODULE__{cost_usd: cost}),
+    do: [session_id: nil, draft: nil, earlier_cost_usd: cost || 0.0]
+
   @doc "The Operation's open Andon, or nil. Needs `andons` preloaded, and an active Run."
   def open_andon(%__MODULE__{completed_at: nil, andons: andons}),
     do: Enum.find(andons, &is_nil(&1.retried_at))

@@ -355,15 +355,11 @@ defmodule Taiichi.Runs.Server do
   # In one step, so that the Operation always either waits for an Inspection or has
   # an Agent at work.
   defp persist_changes_requested(data, decided) do
-    started = [
-      agent_started_at: DateTime.utc_now(:second),
-      agent_ended_at: nil,
-      resume_count: 0
-    ]
-
     Multi.new()
     |> Multi.update(:inspection, decided)
-    |> Multi.update_all(:operation, open_operation(data), set: started)
+    |> Multi.update_all(:operation, open_operation(data),
+      set: Operation.agent_started_by_person()
+    )
     |> then(&persist(fn -> Repo.transaction(&1) end))
   end
 
@@ -519,9 +515,7 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp launch(data, provider, request) do
-    started = [agent_started_at: DateTime.utc_now(:second), agent_ended_at: nil]
-
-    with {:ok, _} <- store_on_operation(data, started),
+    with {:ok, _} <- store_on_operation(data, Operation.agent_started()),
          {:error, reason} <- provider.start_link(request),
          do: {:error, {:not_started, reason}}
   catch
@@ -580,9 +574,8 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  # Whatever is left of the Agent can no longer submit anything.
   defp store_andon(data, andon, reason) do
-    ended = [agent_ended_at: DateTime.utc_now(:second), token_hash: nil]
+    ended = Operation.agent_ended()
     ended = if session_lost?(reason), do: [session_id: nil] ++ ended, else: ended
 
     Multi.new()
@@ -604,14 +597,12 @@ defmodule Taiichi.Runs.Server do
   end
 
   # In one step, so that the Operation never looks like one that waits for an
-  # Inspection. A fresh session does not know the earlier one's draft, which
-  # could otherwise pass for its own.
+  # Inspection.
   defp persist_retry(data, andon, user, how, note) do
     now = DateTime.utc_now(:second)
-    started = [agent_started_at: now, agent_ended_at: nil, resume_count: 0]
-    cost = Repo.get!(Operation, data.operation_id).cost_usd || 0.0
+    started = Operation.agent_started_by_person(now)
     retried = [retried_at: now, retried_by_id: user.id, note: note]
-    fresh = [session_id: nil, draft: nil, earlier_cost_usd: cost]
+    fresh = Operation.fresh_session(Repo.get!(Operation, data.operation_id))
     started = if how == :fresh, do: fresh ++ started, else: started
 
     Multi.new()
@@ -758,10 +749,8 @@ defmodule Taiichi.Runs.Server do
   # waits is told here. The token goes first, and the draft is read in the same
   # transaction: nothing the Agent left behind can then submit another one.
   defp hold_for_inspection(data, station, name) do
-    ended = [agent_ended_at: DateTime.utc_now(:second), token_hash: nil]
-
     Multi.new()
-    |> Multi.update_all(:operation, open_operation(data), set: ended)
+    |> Multi.update_all(:operation, open_operation(data), set: Operation.agent_ended())
     |> Multi.insert(:inspection, fn _changes ->
       %Inspection{operation_id: data.operation_id, draft: draft(data)}
     end)
