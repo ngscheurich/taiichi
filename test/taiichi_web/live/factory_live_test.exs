@@ -86,4 +86,27 @@ defmodule TaiichiWeb.FactoryLiveTest do
     assert [_first, second] = Factories.list_factory_versions(factory)
     assert second.definition == changed
   end
+
+  test "shows the Agent that works at each agent Station", %{conn: conn} do
+    definition =
+      @goal_factory
+      |> String.replace(
+        "description: Put together an implementation approach\n",
+        "description: Put together an implementation approach\n      agent: planner\n"
+      )
+      |> Kernel.<>("""
+      agents:
+        planner:
+          description: Writes the plan
+          tools: [read_repo]
+      """)
+
+    {:ok, factory} = Factories.create_factory(%{name: "Goal", definition: definition})
+
+    {:ok, view, _html} = live(conn, ~p"/factories/#{factory}/edit")
+
+    assert has_element?(view, "#station-plan [data-role=agent]", "planner")
+    assert has_element?(view, "#station-review")
+    refute has_element?(view, "#station-review [data-role=agent]")
+  end
 end
