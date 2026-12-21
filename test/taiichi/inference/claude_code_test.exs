@@ -424,6 +424,11 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     refute record(context, []).env =~ "ANTHROPIC_API_KEY"
   end
 
+  test "keeps claude from replacing an @path in the input with that file", context do
+    env = record(context, []).env
+    assert "CLAUDE_CODE_DISABLE_ATTACHMENTS=1" in String.split(env, "\n")
+  end
+
   test "does not show the Agent the Slack webhook URL", context do
     start_with_env("TAIICHI_SLACK_WEBHOOK_URL", "https://hooks.slack.test/secret")
 

@@ -211,12 +211,14 @@ defmodule Taiichi.Inference.ClaudeCode do
       {:kill_timeout, @kill_timeout},
       {:cd, request.worktree_path},
       # Either of the first two would replace the login and bill an API account. The
-      # third is a secret that the Agent has no use for.
+      # third is a secret that the Agent has no use for. The fourth keeps `claude`
+      # from putting the file's contents where the input says `@path`.
       {:env,
        [
          {"ANTHROPIC_API_KEY", false},
          {"ANTHROPIC_AUTH_TOKEN", false},
          {"TAIICHI_SLACK_WEBHOOK_URL", false},
+         {"CLAUDE_CODE_DISABLE_ATTACHMENTS", "1"},
          {@marker, worktree_id(request.worktree_path)}
        ]}
     ]
