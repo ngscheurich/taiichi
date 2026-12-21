@@ -1,7 +1,9 @@
 defmodule Taiichi.Runs.AndonTest do
   use Taiichi.DataCase
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  import Taiichi.RunsFixtures
+
+  alias Taiichi.{Factories, FakeInference, Runs}
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -26,49 +28,15 @@ defmodule Taiichi.Runs.AndonTest do
   """
 
   setup %{tmp_dir: tmp_dir} do
-    FakeInference.observe()
-    on_exit(&stop_run_processes/0)
-    File.write!(Path.join(tmp_dir, "fix.md"), "# Fix the login\n")
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: tmp_dir,
-        repo_dir: git_repo_fixture(tmp_dir),
-        default_factory_id: factory("Agents", @definition).id
-      })
-
-    %{project: project, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+    tmp_dir
+    |> agent_project_fixture(@definition)
+    |> Map.put(:scope, Taiichi.AccountsFixtures.user_scope_fixture())
   end
 
-  defp factory(name, definition) do
-    {:ok, factory} = Factories.create_factory(%{name: name, definition: definition})
-    factory
-  end
-
-  defp start(context, factory \\ nil) do
-    factory = factory || Factories.get_factory!(context.project.default_factory_id)
-    {:ok, run} = Runs.start_run(context.scope, context.project, "fix.md", factory)
-    run
-  end
-
-  # Asked after the Run's process, which answers once it has handled what came before.
-  defp andon(run) do
-    Runs.agent_running?(run.id)
-    Runs.current_operation(Runs.get_run!(run.id)).andon
-  end
-
-  defp restart do
-    stop_run_processes()
-    Runs.rebuild_runs()
-  end
-
-  defp submit(request, markdown) do
-    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(markdown)
-  end
+  defp andon(run), do: current(run).andon
 
   test "an Agent that fails stops the Run, which is still stopped after a restart", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     assert andon(run) == nil
 
@@ -99,7 +67,7 @@ defmodule Taiichi.Runs.AndonTest do
       ] do
     @tag events: events, draft: draft, reason: reason, cause: cause
     test "an Agent that #{name} is an Andon with that cause", context do
-      run = start(context)
+      run = start_run(context)
       assert_receive {:agent_started, agent, request}
       if context.draft, do: submit(request, context.draft)
       Enum.each(context.events, &FakeInference.emit(agent, &1))
@@ -112,7 +80,7 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "nobody acts on the worktree while something of an earlier Agent still runs", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, _request}
     FakeInference.finish(agent, {:shutdown, :boom})
     andon = andon(run)
@@ -136,7 +104,7 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "an Agent whose worktree git cannot commit is an Andon", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     submit(request, "The plan")
     # Broken, not removed: git would go up to the repository these tests are in.
@@ -147,7 +115,7 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "an Agent that leaves the Run's branch is an Andon that says how to go on", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     submit(request, "The plan")
     git!(run.worktree_path, ["switch", "--quiet", "--detach"])
@@ -158,7 +126,7 @@ defmodule Taiichi.Runs.AndonTest do
 
   test "an Operation's cost adds up its sessions, each of which reports all of its own",
        context do
-    run = start(context)
+    run = start_run(context)
     cost = fn -> hd(Runs.get_run!(run.id).operations).cost_usd end
     report = &{:result, %{error?: true, cost_usd: &1, message: "Overloaded"}}
 
@@ -180,7 +148,7 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "an Andon that cannot be stored is tried again, and nobody passes it by", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, _request}
     Runs.subscribe(run.id)
 
@@ -206,7 +174,7 @@ defmodule Taiichi.Runs.AndonTest do
   test "an Agent that cannot start is an Andon, and does not start on the next boot", context do
     task = Path.join(context.project.task_dir, "fix.md")
     File.rm!(task)
-    run = start(context)
+    run = start_run(context)
     assert andon(run).cause =~ "Task's file is missing"
 
     File.write!(task, "# Fix the login\n")
@@ -218,19 +186,19 @@ defmodule Taiichi.Runs.AndonTest do
 
   test "having no provider, or a provider that fails, is an Andon", context do
     FakeInference.break(fn -> raise "no such program" end)
-    assert andon(start(context)).cause =~ "no such program"
+    assert andon(start_run(context)).cause =~ "no such program"
 
     FakeInference.break(fn -> {:error, :enoent} end)
-    assert andon(start(context)).cause =~ "enoent"
+    assert andon(start_run(context)).cause =~ "enoent"
 
     provider = Application.get_env(:taiichi, :inference_provider)
     on_exit(fn -> Application.put_env(:taiichi, :inference_provider, provider) end)
     Application.delete_env(:taiichi, :inference_provider)
-    assert andon(start(context)).cause =~ "No Inference provider"
+    assert andon(start_run(context)).cause =~ "No Inference provider"
   end
 
   test "an Agent interrupted before it had a session is an Andon", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, _agent, _request}
 
     restart()
@@ -240,7 +208,7 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "the cause never holds the Agent's token", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     FakeInference.finish(agent, {:shutdown, "401 for Bearer #{request.mcp_token}"})
 
@@ -261,8 +229,13 @@ defmodule Taiichi.Runs.AndonTest do
     builder: {}
   """
 
+  defp inspected do
+    {:ok, factory} = Factories.create_factory(%{name: "Inspected", definition: @inspected})
+    factory
+  end
+
   test "an Agent waiting for an Inspection is no Andon, also after a restart", context do
-    run = start(context, factory("Inspected", @inspected))
+    run = start_run(%{context | factory: inspected()})
     assert_receive {:agent_started, agent, request}
     FakeInference.emit(agent, {:session, "session-1"})
     submit(request, "Look at this")
@@ -277,19 +250,17 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "an Agent with nothing to inspect is an Andon when an Artifact is required", context do
-    run = start(context, factory("Inspected", @inspected))
+    run = start_run(%{context | factory: inspected()})
     assert_receive {:agent_started, agent, _request}
     FakeInference.succeed(agent)
 
     assert andon(run).cause =~ "without submitting"
   end
 
-  defp open_operation_id(run), do: Runs.current_operation(Runs.get_run!(run.id)).operation_id
-
-  defp stop(context, run), do: Runs.stop_agent(context.scope, run.id, open_operation_id(run))
+  defp stop(context, run), do: Runs.stop_agent(context.scope, run.id, current(run).operation_id)
 
   test "a person stops a running Agent, which is an Andon that names them", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, _request}
     ref = Process.monitor(agent)
 
@@ -304,9 +275,9 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "Stop after the Agent finished stops nothing, not even the next Agent", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, planner, request}
-    plan_id = open_operation_id(run)
+    plan_id = current(run).operation_id
     submit(request, "The plan")
     FakeInference.succeed(planner)
     assert_receive {:agent_started, _builder, _request}
@@ -317,11 +288,11 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "Stop that arrives just before the Agent's normal end wins", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     submit(request, "The plan")
     process = Runs.whereis(run.id)
-    id = open_operation_id(run)
+    id = current(run).operation_id
 
     :sys.suspend(process)
     stop = Task.async(fn -> Runs.stop_agent(context.scope, run.id, id) end)
@@ -345,7 +316,7 @@ defmodule Taiichi.Runs.AndonTest do
 
   # A Run stopped by a person, whose Agent had a session and a draft.
   defp stopped_run(context) do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     FakeInference.emit(agent, {:session, "session-1"})
     submit(request, "Half a plan")
@@ -355,7 +326,7 @@ defmodule Taiichi.Runs.AndonTest do
 
   test "retry resumes the session with the note, in the same Operation", context do
     run = stopped_run(context)
-    id = open_operation_id(run)
+    id = current(run).operation_id
 
     # Not the person who pressed Stop.
     scope = Taiichi.AccountsFixtures.user_scope_fixture()
@@ -406,7 +377,7 @@ defmodule Taiichi.Runs.AndonTest do
   end
 
   test "without a session, only retry fresh works", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, _request}
     FakeInference.finish(agent, {:shutdown, :boom})
     andon = andon(run)
@@ -426,7 +397,7 @@ defmodule Taiichi.Runs.AndonTest do
     FakeInference.finish(agent, {:shutdown, :session_not_found})
 
     assert andon(run)
-    assert Runs.current_operation(Runs.get_run!(run.id)).session_id == nil
+    assert current(run).session_id == nil
 
     assert Runs.retry_agent(context.scope, run.id, andon(run).id, :resume) ==
              {:error, :no_session}

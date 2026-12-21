@@ -1,7 +1,9 @@
 defmodule Taiichi.NotificationsTest do
   use Taiichi.DataCase
 
-  alias Taiichi.{Factories, FakeInference, Notifications, Projects, Runs}
+  import Taiichi.RunsFixtures
+
+  alias Taiichi.{FakeInference, Notifications, Runs}
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -28,31 +30,14 @@ defmodule Taiichi.NotificationsTest do
   setup {Req.Test, :set_req_test_to_shared}
 
   setup %{tmp_dir: tmp_dir} do
-    FakeInference.observe()
     use_webhook(@webhook_url)
     slack(&Req.Test.text(&1, "ok"))
+    # After the Runs' processes have stopped, as the last callback added runs first.
+    on_exit(&await_deliveries/0)
 
-    on_exit(fn ->
-      stop_run_processes()
-      await_deliveries()
-    end)
-
-    File.write!(Path.join(tmp_dir, "fix.md"), "# Fix the login\n")
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Website",
-        task_dir: tmp_dir,
-        repo_dir: git_repo_fixture(tmp_dir),
-        default_factory_id: factory.id
-      })
-
-    %{
-      factory: factory,
-      project: project,
-      scope: Taiichi.AccountsFixtures.user_scope_fixture()
-    }
+    tmp_dir
+    |> agent_project_fixture(@definition, %{name: "Website"})
+    |> Map.put(:scope, Taiichi.AccountsFixtures.user_scope_fixture())
   end
 
   defp use_webhook(url) do
@@ -99,13 +84,8 @@ defmodule Taiichi.NotificationsTest do
     end
   end
 
-  defp start(context) do
-    {:ok, run} = Runs.start_run(context.scope, context.project, "fix.md", context.factory)
-    run
-  end
-
   test "a Run that starts at a person-run Station notifies through the webhook", context do
-    run = start(context)
+    run = start_run(context)
 
     assert_receive {:slack, @webhook_url, body, _pid}
 
@@ -119,7 +99,7 @@ defmodule Taiichi.NotificationsTest do
 
   # Completes the person-run start Station, so that the Agent of the next one starts.
   defp start_agent(context) do
-    run = start(context)
+    run = start_run(context)
     {:ok, "plan"} = complete_open_operation(context.scope, run.id, %{})
     assert_receive {:agent_started, agent, request}
     # Arriving at an agent Station needs nobody.
@@ -129,11 +109,9 @@ defmodule Taiichi.NotificationsTest do
 
   defp finish(agent, request) do
     FakeInference.emit(agent, {:session, "session-1"})
-    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft("The plan")
+    submit(request, "The plan")
     FakeInference.succeed(agent)
   end
-
-  defp current(run), do: Runs.current_operation(Runs.get_run!(run.id))
 
   test "each waiting Inspection notifies, without the Agent's work", context do
     {run, agent, request} = start_agent(context)
@@ -198,25 +176,20 @@ defmodule Taiichi.NotificationsTest do
       "# <!channel> <https://evil.test|Q&A>\n"
     )
 
-    assert message(start(context)) =~
+    assert message(start_run(context)) =~
              "\nTask: &lt;!channel&gt; &lt;https://evil.test|Q&amp;A&gt;\n"
   end
 
   test "a restart does not notify again, and scrapping does not notify", context do
-    restart = fn ->
-      stop_run_processes()
-      Runs.rebuild_runs()
-    end
-
     # At a person-run Station.
     {run, agent, request} = start_agent(context)
-    other = start(context)
+    other = start_run(context)
     assert message(other) =~ "arrived"
     # At a waiting Inspection.
     finish(agent, request)
     assert message(run) =~ "Inspection"
 
-    restart.()
+    restart()
     assert messages(run) == []
     assert messages(other) == []
 
@@ -231,14 +204,14 @@ defmodule Taiichi.NotificationsTest do
     assert text =~ "Cause: Stopped by a person."
     refute text =~ context.scope.user.email
 
-    restart.()
+    restart()
     assert messages(run) == []
   end
 
   test "without a webhook URL, or with a blank one, notifications are off", context do
     for url <- [nil, "", "  "] do
       use_webhook(url)
-      assert messages(start(context)) == []
+      assert messages(start_run(context)) == []
     end
   end
 
@@ -248,7 +221,7 @@ defmodule Taiichi.NotificationsTest do
       slack(answer)
 
       ExUnit.CaptureLog.capture_log(fn ->
-        run = start(context)
+        run = start_run(context)
         await_deliveries()
         assert {:ok, "plan"} = complete_open_operation(context.scope, run.id, %{})
       end)
@@ -292,7 +265,7 @@ defmodule Taiichi.NotificationsTest do
         receive do: (:answer -> Req.Test.text(conn, "ok"))
       end)
 
-      run = start(context)
+      run = start_run(context)
       assert_receive {:slack, _url, _body, waiting}
       {:ok, "plan"} = complete_open_operation(context.scope, run.id, %{})
       assert_receive {:agent_started, agent, request}
@@ -307,7 +280,7 @@ defmodule Taiichi.NotificationsTest do
       :ok = Supervisor.terminate_child(Taiichi.Supervisor, Notifications.TaskSupervisor)
 
       try do
-        run = start(context)
+        run = start_run(context)
         assert {:ok, "plan"} = complete_open_operation(context.scope, run.id, %{})
       after
         {:ok, _} = Supervisor.restart_child(Taiichi.Supervisor, Notifications.TaskSupervisor)

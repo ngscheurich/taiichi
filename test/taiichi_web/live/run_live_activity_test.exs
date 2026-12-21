@@ -2,9 +2,10 @@ defmodule TaiichiWeb.RunLiveActivityTest do
   use TaiichiWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  import Taiichi.DataCase, only: [complete_open_operation: 3, git_repo_fixture: 1]
+  import Taiichi.DataCase, only: [complete_open_operation: 3]
+  import Taiichi.RunsFixtures
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  alias Taiichi.{FakeInference, Runs}
 
   @moduletag :tmp_dir
 
@@ -32,25 +33,8 @@ defmodule TaiichiWeb.RunLiveActivityTest do
 
   setup :register_and_log_in_user
 
-  setup %{tmp_dir: dir, scope: scope} do
-    FakeInference.observe()
-    on_exit(&Taiichi.DataCase.stop_run_processes/0)
-    File.write!(Path.join(dir, "fix.md"), "# Fix the widget\n")
-
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: dir,
-        repo_dir: git_repo_fixture(dir),
-        default_factory_id: factory.id
-      })
-
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    assert_receive {:agent_started, agent, _request}
-    %{run: run, agent: agent}
-  end
+  setup %{tmp_dir: tmp_dir, scope: scope},
+    do: agent_run_fixture(scope, tmp_dir, @definition)
 
   defp emit(agent, activity), do: FakeInference.emit(agent, {:activity, activity})
 

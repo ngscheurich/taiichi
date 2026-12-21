@@ -1,7 +1,9 @@
 defmodule Taiichi.Runs.ResumeTest do
   use Taiichi.DataCase
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  import Taiichi.RunsFixtures
+
+  alias Taiichi.{FakeInference, Runs}
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -24,23 +26,7 @@ defmodule Taiichi.Runs.ResumeTest do
   setup %{tmp_dir: tmp_dir} do
     reset_restart_budget()
     on_exit(&reset_restart_budget/0)
-    FakeInference.observe()
-    on_exit(&stop_run_processes/0)
-    File.write!(Path.join(tmp_dir, "fix.md"), "# Fix the login\n")
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: tmp_dir,
-        repo_dir: git_repo_fixture(tmp_dir),
-        default_factory_id: factory.id
-      })
-
-    scope = Taiichi.AccountsFixtures.user_scope_fixture()
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    assert_receive {:agent_started, agent, request}
-    %{run: run, agent: agent, request: request, scope: scope}
+    agent_run_fixture(Taiichi.AccountsFixtures.user_scope_fixture(), tmp_dir, @definition)
   end
 
   # The Runs supervisor accepts 3 restarts in 5 seconds, whichever test they are of.
@@ -49,20 +35,7 @@ defmodule Taiichi.Runs.ResumeTest do
     {:ok, _} = Supervisor.restart_child(Taiichi.Runs.Supervision, Taiichi.Runs.Supervisor)
   end
 
-  defp restart do
-    stop_run_processes()
-    Runs.rebuild_runs()
-  end
-
-  # Asked after the Run's process, which answers once it has handled what came before.
-  defp andon(run) do
-    Runs.agent_running?(run.id)
-    Runs.current_operation(Runs.get_run!(run.id)).andon
-  end
-
-  defp submit(request, markdown) do
-    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(markdown)
-  end
+  defp andon(run), do: current(run).andon
 
   test "an Agent that was working resumes its session and completes its Operation", context do
     %{run: run, agent: agent, request: request} = context
@@ -144,8 +117,7 @@ defmodule Taiichi.Runs.ResumeTest do
     %{run: run, agent: agent, scope: scope} = context
     FakeInference.emit(agent, {:session, "session-1"})
 
-    :ok =
-      Runs.stop_agent(scope, run.id, Runs.current_operation(Runs.get_run!(run.id)).operation_id)
+    :ok = Runs.stop_agent(scope, run.id, current(run).operation_id)
 
     restart()
 

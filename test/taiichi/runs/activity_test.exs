@@ -1,7 +1,9 @@
 defmodule Taiichi.Runs.ActivityTest do
   use Taiichi.DataCase
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  import Taiichi.RunsFixtures
+
+  alias Taiichi.{FakeInference, Runs}
 
   @moduletag :tmp_dir
 
@@ -22,26 +24,10 @@ defmodule Taiichi.Runs.ActivityTest do
   """
 
   setup %{tmp_dir: tmp_dir} do
-    FakeInference.observe()
-    on_exit(&stop_run_processes/0)
-    File.write!(Path.join(tmp_dir, "fix.md"), "# Fix it\n")
-
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: tmp_dir,
-        repo_dir: git_repo_fixture(tmp_dir),
-        default_factory_id: factory.id
-      })
-
     scope = Taiichi.AccountsFixtures.user_scope_fixture()
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    assert_receive {:agent_started, agent, request}
-    [%{id: operation_id}] = Runs.get_run!(run.id).operations
-
-    %{run: run, agent: agent, request: request, operation_id: operation_id}
+    context = agent_run_fixture(scope, tmp_dir, @definition)
+    [%{id: operation_id}] = Runs.get_run!(context.run.id).operations
+    Map.put(context, :operation_id, operation_id)
   end
 
   defp emit(agent, activity), do: FakeInference.emit(agent, {:activity, activity})

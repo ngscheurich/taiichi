@@ -2,9 +2,9 @@ defmodule TaiichiWeb.RunLiveAndonTest do
   use TaiichiWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  import Taiichi.DataCase, only: [git_repo_fixture: 1]
+  import Taiichi.RunsFixtures
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  alias Taiichi.{FakeInference, Runs}
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -27,25 +27,10 @@ defmodule TaiichiWeb.RunLiveAndonTest do
 
   setup :register_and_log_in_user
 
-  setup %{conn: conn, tmp_dir: dir, scope: scope} do
-    FakeInference.observe()
-    on_exit(&Taiichi.DataCase.stop_run_processes/0)
-    File.write!(Path.join(dir, "fix.md"), "# Fix the widget\n")
-
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: dir,
-        repo_dir: git_repo_fixture(dir),
-        default_factory_id: factory.id
-      })
-
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    assert_receive {:agent_started, agent, request}
-    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
-    %{run: run, agent: agent, request: request, view: view}
+  setup %{conn: conn, tmp_dir: tmp_dir, scope: scope} do
+    context = agent_run_fixture(scope, tmp_dir, @definition)
+    {:ok, view, _html} = live(conn, ~p"/runs/#{context.run}")
+    Map.put(context, :view, view)
   end
 
   defp click(view, selector), do: view |> element(selector) |> render_click()
@@ -155,9 +140,6 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     Taiichi.Repo.query!("DROP TRIGGER refuse")
   end
 
-  defp submit(request, markdown),
-    do: :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(markdown)
-
   test "shows the draft that was submitted, for a person to go on from", context do
     %{view: view, run: run, request: request} = context
     submit(request, "Half <b>a plan</b>")
@@ -224,7 +206,7 @@ defmodule TaiichiWeb.RunLiveAndonTest do
   test "clicks from a page that is out of date change nothing", context do
     %{view: view, run: run, scope: scope} = context
     stop_with_session(context)
-    andon_id = Runs.current_operation(Runs.get_run!(run.id)).andon.id
+    andon_id = current(run).andon.id
     :ok = Runs.retry_agent(scope, run.id, andon_id, :resume)
     assert_receive {:agent_started, agent, _request}
 
@@ -235,7 +217,7 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     assert has_element?(view, "#agent-running")
 
     # Stop for an Operation that has completed.
-    plan_id = Runs.current_operation(Runs.get_run!(run.id)).operation_id
+    plan_id = current(run).operation_id
     ref = Process.monitor(agent)
     :ok = Runs.stop_agent(scope, run.id, plan_id)
     assert_receive {:DOWN, ^ref, :process, ^agent, _reason}

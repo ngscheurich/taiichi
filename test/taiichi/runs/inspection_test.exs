@@ -1,7 +1,9 @@
 defmodule Taiichi.Runs.InspectionTest do
   use Taiichi.DataCase
 
-  alias Taiichi.{Factories, FakeInference, Projects, Reviews, Runs}
+  import Taiichi.RunsFixtures
+
+  alias Taiichi.{FakeInference, Reviews, Runs}
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -24,45 +26,12 @@ defmodule Taiichi.Runs.InspectionTest do
   """
 
   setup %{tmp_dir: tmp_dir} = context do
-    FakeInference.observe()
-    on_exit(&stop_run_processes/0)
-    File.write!(Path.join(tmp_dir, "fix.md"), "# Fix the login\n")
-
     definition = String.replace(@definition, context[:without] || "nothing", "")
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: tmp_dir,
-        repo_dir: git_repo_fixture(tmp_dir),
-        default_factory_id: factory.id
-      })
-
     scope = Taiichi.AccountsFixtures.user_scope_fixture()
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    assert_receive {:agent_started, agent, request}
-    %{run: run, agent: agent, request: request, scope: scope, user: scope.user}
-  end
-
-  # Asked after the Run's process, which answers once it has handled what came before.
-  defp current(run) do
-    Runs.agent_running?(run.id)
-    Runs.current_operation(Runs.get_run!(run.id))
+    scope |> agent_run_fixture(tmp_dir, definition) |> Map.put(:user, scope.user)
   end
 
   defp inspection(run), do: current(run).inspection
-
-  defp restart do
-    stop_run_processes()
-    Runs.rebuild_runs()
-  end
-
-  defp submit(request, markdown) do
-    operation = Runs.get_operation_by_token(request.mcp_token)
-    :ok = Runs.store_draft(operation, markdown)
-    operation
-  end
 
   # The Agent finishes with `draft`, so its work waits for an Inspection.
   defp finish(%{agent: agent, request: request, run: run}, draft \\ "The plan") do

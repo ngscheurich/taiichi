@@ -2,9 +2,9 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
   use TaiichiWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  import Taiichi.DataCase, only: [git_repo_fixture: 1]
+  import Taiichi.RunsFixtures
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  alias Taiichi.{FakeInference, Runs}
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -28,33 +28,18 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
 
   setup :register_and_log_in_user
 
-  setup %{conn: conn, tmp_dir: dir, scope: scope} do
-    FakeInference.observe()
-    on_exit(&Taiichi.DataCase.stop_run_processes/0)
-    File.write!(Path.join(dir, "fix.md"), "# Fix the widget\n")
-
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: dir,
-        repo_dir: git_repo_fixture(dir),
-        default_factory_id: factory.id
-      })
-
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    assert_receive {:agent_started, agent, request}
-    FakeInference.emit(agent, {:session, "session-1"})
-    {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
-    %{run: run, agent: agent, request: request, view: view}
+  setup %{conn: conn, tmp_dir: tmp_dir, scope: scope} do
+    context = agent_run_fixture(scope, tmp_dir, @definition)
+    FakeInference.emit(context.agent, {:session, "session-1"})
+    {:ok, view, _html} = live(conn, ~p"/runs/#{context.run}")
+    Map.put(context, :view, view)
   end
 
   defp click(view, selector), do: view |> element(selector) |> render_click()
 
   # The Agent finishes with `draft`, and every page shows the Inspection.
   defp finish(%{agent: agent, request: request, view: view}, draft \\ "The plan") do
-    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(draft)
+    submit(request, draft)
     FakeInference.succeed(agent)
     render_async(view, 5000)
   end
@@ -64,7 +49,7 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     %{context | agent: agent, request: request}
   end
 
-  defp inspection_id(run), do: Runs.current_operation(Runs.get_run!(run.id)).inspection.id
+  defp inspection_id(run), do: current(run).inspection.id
 
   test "shows the draft and the diff as plain text, in every tab", context do
     %{conn: conn, run: run, view: view} = context
@@ -151,7 +136,7 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     filter = ~s(while [ ! -e "#{dir}/go" ]; do sleep 0.05; done; cat)
     Taiichi.DataCase.git!(run.worktree_path, ["config", "filter.slow.clean", filter])
     File.write!(Path.join(run.worktree_path, "slow.txt"), "slow\n")
-    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft("The plan")
+    submit(request, "The plan")
     FakeInference.succeed(agent)
 
     assert has_element?(view, "#inspection-diff-loading")

@@ -2,8 +2,9 @@ defmodule Taiichi.Runs.AgentTest do
   use Taiichi.DataCase
 
   import ExUnit.CaptureLog
+  import Taiichi.RunsFixtures
 
-  alias Taiichi.{Factories, FakeInference, Projects, Runs}
+  alias Taiichi.{Factories, FakeInference, Runs}
 
   @moduletag :tmp_dir
 
@@ -36,33 +37,13 @@ defmodule Taiichi.Runs.AgentTest do
   """
 
   setup %{tmp_dir: tmp_dir} do
-    FakeInference.observe()
-    on_exit(&stop_run_processes/0)
-
-    task_dir = Path.join(tmp_dir, "tasks")
-    File.mkdir_p!(task_dir)
-    File.write!(Path.join(task_dir, "fix.md"), "# Fix the login\n\nIt fails on *Mondays*.\n")
-
-    {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @definition})
-
-    {:ok, project} =
-      Projects.create_project(%{
-        name: "Taiichi",
-        task_dir: task_dir,
-        repo_dir: git_repo_fixture(tmp_dir),
-        default_factory_id: factory.id
-      })
-
-    %{factory: factory, project: project, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
-  end
-
-  defp start(%{scope: scope, project: project, factory: factory}) do
-    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
-    run
+    tmp_dir
+    |> agent_project_fixture(@definition)
+    |> Map.put(:scope, Taiichi.AccountsFixtures.user_scope_fixture())
   end
 
   test "a Run starts the start Station's Agent in its worktree", context do
-    run = start(context)
+    run = start_run(context)
 
     assert_receive {:agent_started, _agent, request}
     assert request.worktree_path == run.worktree_path
@@ -82,7 +63,7 @@ defmodule Taiichi.Runs.AgentTest do
   end
 
   test "the input says how to submit an Artifact, and whether one is required", context do
-    start(context)
+    start_run(context)
     assert_receive {:agent_started, agent, request}
     assert request.input =~ "`submit_artifact`"
     assert request.input =~ "requires an Artifact"
@@ -101,7 +82,7 @@ defmodule Taiichi.Runs.AgentTest do
       File.write!(Path.join(repo, "CLAUDE.md"), "@AGENTS.md\n\nRun the linter.")
     end)
 
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
     assert request.input =~ "# The repository's rules, from `AGENTS.md`\n\nUse tabs."
     assert request.input =~ "# The repository's rules, from `CLAUDE.md`\n\n@AGENTS.md"
@@ -133,7 +114,7 @@ defmodule Taiichi.Runs.AgentTest do
         end
       end)
 
-      start(context)
+      start_run(context)
       assert_receive {:agent_started, _agent, request}
       assert length(String.split(request.input, "The repository's rules")) == 2
       assert request.input =~ "Use tabs."
@@ -141,7 +122,7 @@ defmodule Taiichi.Runs.AgentTest do
   end
 
   test "a clean exit completes the Operation with the draft, as the Agent", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, request}
 
     submit(request, "The plan")
@@ -166,7 +147,7 @@ defmodule Taiichi.Runs.AgentTest do
   end
 
   test "a person cannot complete an Operation while its Agent is running", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, _agent, _request}
 
     assert complete_open_operation(context.scope, run.id, %{"artifact" => "Mine"}) ==
@@ -176,7 +157,7 @@ defmodule Taiichi.Runs.AgentTest do
   end
 
   test "scrapping a Run stops its Agent", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, _request}
     ref = Process.monitor(agent)
 
@@ -187,7 +168,7 @@ defmodule Taiichi.Runs.AgentTest do
   end
 
   test "a Run whose process dies takes its Agent along and does not start another", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, agent, _request}
     ref = Process.monitor(agent)
 
@@ -209,7 +190,7 @@ defmodule Taiichi.Runs.AgentTest do
   end
 
   test "Rework starts a fresh session with every earlier Artifact", context do
-    run = start(context)
+    run = start_run(context)
     assert_receive {:agent_started, planner, plan_request}
     submit(plan_request, "The plan")
     FakeInference.succeed(planner)
@@ -258,7 +239,7 @@ defmodule Taiichi.Runs.AgentTest do
 
   test "Agents of several Runs work at once, each completing its own Run", context do
     {:ok, factory} = Factories.create_factory(%{name: "Straight", definition: @straight})
-    [one, two] = for _ <- 1..2, do: start(%{context | factory: factory})
+    [one, two] = for _ <- 1..2, do: start_run(%{context | factory: factory})
     assert_receive {:agent_started, agent_one, _request}
     assert_receive {:agent_started, _agent_two, _request}
 
@@ -273,7 +254,7 @@ defmodule Taiichi.Runs.AgentTest do
   test "an Agent at a Station with an Inspection leaves the Operation open", context do
     definition = String.replace(@straight, "next: done", "inspection: required\n      next: done")
     {:ok, factory} = Factories.create_factory(%{name: "Inspected", definition: definition})
-    run = start(%{context | factory: factory})
+    run = start_run(%{context | factory: factory})
     assert_receive {:agent_started, agent, request}
     submit(request, "Look at this")
 
@@ -294,7 +275,7 @@ defmodule Taiichi.Runs.AgentTest do
       ] do
     @tag events: events, draft: draft, reason: reason, logged: logged
     test "an Agent that #{name} leaves the Operation open for a person", context do
-      run = start(context)
+      run = start_run(context)
       assert_receive {:agent_started, agent, request}
       process = Runs.whereis(run.id)
       if context.draft, do: submit(request, context.draft)
@@ -345,7 +326,7 @@ defmodule Taiichi.Runs.AgentTest do
   defp assert_start_fails(context, logged) do
     log =
       capture_log(fn ->
-        run = start(context)
+        run = start_run(context)
         # Answered only after the Run tried to start its Agent.
         assert Runs.current_station(run.id) == {:ok, "plan"}
         assert %{status: :active, operations: [%{completed_at: nil}]} = Runs.get_run!(run.id)
@@ -365,9 +346,5 @@ defmodule Taiichi.Runs.AgentTest do
     change.(repo)
     git!(repo, ["add", "-A"])
     git!(repo, ["commit", "--quiet", "-m", "change"])
-  end
-
-  defp submit(request, markdown) do
-    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(markdown)
   end
 end
