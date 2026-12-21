@@ -85,6 +85,23 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     }
   end
 
+  # As if Taiichi had been started with this variable: erlexec hands on the
+  # environment from when it started, not the current one.
+  defp start_with_env(name, value) do
+    System.put_env(name, value)
+    restart_erlexec()
+
+    on_exit(fn ->
+      System.delete_env(name)
+      restart_erlexec()
+    end)
+  end
+
+  defp restart_erlexec do
+    :ok = Application.stop(:erlexec)
+    :ok = Application.start(:erlexec)
+  end
+
   defp following(args, flag), do: Enum.at(args, Enum.find_index(args, &(&1 == flag)) + 1)
 
   test "confines claude to the Agent's tools and submit_artifact, never prompting", context do
@@ -364,15 +381,13 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
   end
 
   test "uses the login, not an API key that Taiichi happens to have", context do
-    System.put_env("ANTHROPIC_API_KEY", "sk-test")
-    on_exit(fn -> System.delete_env("ANTHROPIC_API_KEY") end)
+    start_with_env("ANTHROPIC_API_KEY", "sk-test")
 
     refute record(context, []).env =~ "ANTHROPIC_API_KEY"
   end
 
   test "does not show the Agent the Slack webhook URL", context do
-    System.put_env("TAIICHI_SLACK_WEBHOOK_URL", "https://hooks.slack.test/secret")
-    on_exit(fn -> System.delete_env("TAIICHI_SLACK_WEBHOOK_URL") end)
+    start_with_env("TAIICHI_SLACK_WEBHOOK_URL", "https://hooks.slack.test/secret")
 
     refute record(context, []).env =~ "hooks.slack.test"
   end
