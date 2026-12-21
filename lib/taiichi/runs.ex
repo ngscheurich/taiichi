@@ -9,7 +9,7 @@ defmodule Taiichi.Runs do
   require Logger
 
   alias Ecto.Multi
-  alias Taiichi.{Factories, Notifications, Repo}
+  alias Taiichi.{Factories, Inference, Notifications, Repo}
   alias Taiichi.Accounts.Scope
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
@@ -49,26 +49,32 @@ defmodule Taiichi.Runs do
       project_id: project.id,
       factory_version_id: version.id,
       task_path: task_path,
-      started_by_id: user.id
+      started_by_id: user.id,
+      status: if(project.repo_dir, do: :starting, else: :active)
     })
+    |> Multi.update(:located, fn %{run: run} ->
+      path = if project.repo_dir, do: Worktree.path(run.id)
+      Ecto.Changeset.change(run, worktree_path: path)
+    end)
     |> Multi.insert(:operation, fn %{run: run} ->
       %Operation{run_id: run.id, station: definition.start}
     end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{run: run}} -> {:ok, run}
+      {:ok, %{located: run}} -> {:ok, run}
       {:error, _step, reason, _} -> {:error, reason}
     end
   end
 
   # Runs outside the insert's transaction: checking out a large repository would
-  # hold SQLite's write lock.
+  # hold SQLite's write lock. The Run is `:starting` until then, so that a crash
+  # never leaves an active one without its worktree.
   defp create_worktree(run, nil), do: {:ok, run}
 
   defp create_worktree(run, repo_dir) do
     case Worktree.create(repo_dir, run.id) do
       {:ok, _output} ->
-        run |> Ecto.Changeset.change(worktree_path: Worktree.path(run.id)) |> Repo.update()
+        activate(run)
 
       {:error, reason} ->
         Repo.delete!(run)
@@ -76,10 +82,25 @@ defmodule Taiichi.Runs do
     end
   end
 
+  defp activate(run) do
+    run |> Ecto.Changeset.change(status: :active) |> Repo.update()
+  rescue
+    exception ->
+      Logger.error("Could not store the start of Run #{run.id}: #{Exception.message(exception)}")
+      # Otherwise `clean_up/0` tries again.
+      if remove_left_behind(run) == :ok, do: delete_unstarted(run)
+      {:error, :persistence_failed}
+  end
+
+  defp delete_unstarted(run),
+    do: Repo.delete_all(from r in Run, where: r.id == ^run.id and r.status == :starting)
+
   @doc """
   Starts a process for each active Run that lacks one. Each process loads its
   Run from the database, so it resumes on its open Operation. A Run whose process
-  cannot start is logged and skipped. Runs whenever the Runs supervisor starts.
+  cannot start is logged and skipped. Then cleans up what a crash left: Runs that
+  never got to start, and the worktrees of those that ended. Runs whenever the Runs
+  supervisor starts.
   """
   def rebuild_runs do
     for id <- Repo.all(from r in Run, where: r.status == :active, select: r.id) do
@@ -88,7 +109,39 @@ defmodule Taiichi.Runs do
       end
     end
 
+    clean_up()
+  end
+
+  defp clean_up do
+    left = from r in Run, where: r.status != :active and not is_nil(r.worktree_path)
+
+    for run <- Repo.all(left) do
+      removed = if left_behind?(run), do: remove_left_behind(run), else: :ok
+      if removed == :ok and run.status == :starting, do: delete_unstarted(run)
+    end
+
     :ok
+  end
+
+  # Another Taiichi, with a database of its own, may have a Run with the same id. Its
+  # worktree does not fit in time.
+  defp left_behind?(run) do
+    case Worktree.created_at(run.worktree_path) do
+      nil -> false
+      created when run.status == :starting -> DateTime.compare(created, run.inserted_at) != :lt
+      created -> DateTime.compare(created, run.updated_at) != :gt
+    end
+  end
+
+  defp remove_left_behind(run) do
+    with [] <- Inference.left_running(run.worktree_path),
+         {:ok, _output} <- Worktree.remove(run.worktree_path) do
+      :ok
+    else
+      reason ->
+        Logger.error("Keeping the worktree left behind by Run #{run.id}: #{inspect(reason)}")
+        :error
+    end
   end
 
   defp start_process(run_id) do

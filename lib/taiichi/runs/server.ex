@@ -318,11 +318,9 @@ defmodule Taiichi.Runs.Server do
   # such as one from before a crash, may still write to.
   defp check_left_running(%{agent: nil, worktree_path: path} = data)
        when path != nil and data.definition.agents != %{} do
-    with {:ok, provider} <- Inference.fetch_provider(),
-         [_ | _] = pids <- provider.left_running(path) do
-      {:error, {:agent_left_running, pids}}
-    else
-      _none -> :ok
+    case Inference.left_running(path) do
+      [] -> :ok
+      pids -> {:error, {:agent_left_running, pids}}
     end
   end
 

@@ -112,6 +112,14 @@ defmodule Taiichi.Runs.Worktree do
     )
   end
 
+  @doc "When the worktree at `path` was made, or nil when there is none."
+  def created_at(path) do
+    case File.stat(Path.join(path, ".git"), time: :posix) do
+      {:ok, %{mtime: seconds}} -> DateTime.from_unix!(seconds)
+      {:error, _reason} -> nil
+    end
+  end
+
   @doc "Removes the worktree at `path`, discarding uncommitted changes. Its branch stays."
   def remove(path), do: Git.run(path, ["worktree", "remove", "--force", path])
 

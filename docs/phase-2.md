@@ -62,6 +62,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 - A **Project** gains an optional `repo_dir`, a local git checkout. Starting a **Run** on a **Factory** with **Agents** is refused when the **Project** has none.
 - A **Run** gets its own git worktree when it starts, from `repo_dir`'s current `HEAD`, on branch `taiichi/run-<id>`. When the **Run** completes or is scrapped, the worktree is removed and the branch is kept. Taiichi never merges.
+- Until its worktree is made, a **Run** is `starting`. On boot Taiichi deletes a **Run** that a crash left so, and removes the worktrees that a crash left behind as their **Runs** ended.
 - Taiichi commits everything in the worktree when each **Operation** completes, with a message naming the **Run**, **Station** and **Operator**. **Agents** may also commit mid-**Operation** if their `tools` allow it.
 - A person-run **Station** shows the worktree path, so the person can work there.
 

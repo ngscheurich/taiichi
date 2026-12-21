@@ -132,6 +132,7 @@ defmodule TaiichiWeb.TaskLive.Show do
   defp error_message({:git, output}), do: "Could not create the Run's worktree: #{output}"
   defp error_message(_reason), do: "Could not start the Run."
 
+  defp status_class(:starting), do: "badge-ghost"
   defp status_class(:active), do: "badge-primary"
   defp status_class(:completed), do: "badge-success"
   defp status_class(:scrapped), do: "badge-ghost"

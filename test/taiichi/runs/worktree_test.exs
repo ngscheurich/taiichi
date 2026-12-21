@@ -134,6 +134,77 @@ defmodule Taiichi.Runs.WorktreeTest do
     assert Runs.list_runs(project, "fix.md") == []
   end
 
+  # As if Taiichi had been killed while git still checked the worktree out.
+  defp crash_while_starting(%{repo: repo, tmp_dir: tmp_dir} = context) do
+    hook = Path.join(repo, ".git/hooks/post-checkout")
+    File.mkdir_p!(Path.dirname(hook))
+    File.write!(hook, "#!/bin/sh\ntouch '#{tmp_dir}/checked-out'\nexec sleep 1\n")
+    File.chmod!(hook, 0o755)
+    {pid, ref} = spawn_monitor(fn -> start(context) end)
+    await_file(Path.join(tmp_dir, "checked-out"))
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    File.rm!(hook)
+  end
+
+  defp await_file(path) do
+    if !File.exists?(path) do
+      receive do: (:never -> :ok), after: (20 -> :ok)
+      await_file(path)
+    end
+  end
+
+  test "a Run whose start a crash cut short is cleaned up on boot", context do
+    crash_while_starting(context)
+    assert [run] = Runs.list_runs(context.project, "fix.md")
+    refute run.status == :active
+    assert Runs.scrap_run(run.id) == {:error, :not_active}
+
+    Runs.rebuild_runs()
+
+    assert Runs.list_runs(context.project, "fix.md") == []
+    refute git!(context.repo, ["worktree", "list"]) =~ "run-"
+    assert File.dir?(start(context).worktree_path)
+  end
+
+  @tag :capture_log
+  test "a Run that cannot be stored as started leaves nothing behind", context do
+    Repo.query!("""
+    CREATE TRIGGER refuse BEFORE UPDATE ON runs WHEN NEW.status = 'active'
+    BEGIN SELECT RAISE(ABORT, 'refused'); END
+    """)
+
+    assert {:error, _reason} =
+             Runs.start_run(context.scope, context.project, "fix.md", context.factory)
+
+    Repo.query!("DROP TRIGGER refuse")
+    assert Runs.list_runs(context.project, "fix.md") == []
+    refute git!(context.repo, ["worktree", "list"]) =~ "run-"
+  end
+
+  test "a worktree left behind by a crash as its Run ended is removed on boot", context do
+    run = start(context)
+    path = run.worktree_path
+    stop_run_processes()
+    Repo.update!(Ecto.Changeset.change(run, status: :completed))
+
+    Runs.rebuild_runs()
+
+    refute File.exists?(path)
+    assert git!(context.repo, ["branch", "--list", branch(run)]) =~ branch(run)
+  end
+
+  test "a worktree made after the Run at its path had ended is another Taiichi's", context do
+    run = start(context)
+    stop_run_processes()
+    ended = DateTime.add(DateTime.utc_now(:second), -60)
+    Repo.update!(Ecto.Changeset.change(run, status: :completed, updated_at: ended))
+
+    Runs.rebuild_runs()
+
+    assert File.dir?(run.worktree_path)
+  end
+
   test "a Factory with Agents needs a repo_dir", %{scope: scope, project: project} do
     {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @with_agent})
 

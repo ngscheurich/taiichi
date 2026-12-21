@@ -11,4 +11,15 @@ defmodule Taiichi.Inference do
       provider -> {:ok, provider}
     end
   end
+
+  @doc """
+  The ids of the processes that Agents started in the worktree and that still run,
+  as `c:Taiichi.Inference.Provider.left_running/1` finds them.
+  """
+  def left_running(worktree_path) do
+    case fetch_provider() do
+      {:ok, provider} -> provider.left_running(worktree_path)
+      {:error, :no_inference_provider} -> []
+    end
+  end
 end
