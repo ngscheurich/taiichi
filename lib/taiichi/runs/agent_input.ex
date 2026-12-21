@@ -107,7 +107,8 @@ defmodule Taiichi.Runs.AgentInput do
 
   # Only a fresh retry finds any: an earlier session did this work.
   defp requested_changes(operation) do
-    for {%{outcome: :changes_requested} = inspection, n} <- Enum.with_index(operation.inspections, 1) do
+    for {%{outcome: :changes_requested} = inspection, n} <-
+          Enum.with_index(operation.inspections, 1) do
       [
         section("Draft #{n} of your Artifact, by an earlier session", inspection.draft),
         section("What a person wants changed after draft #{n}", inspection.feedback)

@@ -345,4 +345,28 @@ defmodule Taiichi.Runs.InspectionTest do
     assert inspection(run) == nil
     assert decide(context, waiting, :approve) == {:error, :not_active}
   end
+
+  test "the diff covers the Operation from its beginning, across rounds and restarts", context do
+    %{run: run, agent: agent, request: request} = context
+    write = &File.write!(Path.join(run.worktree_path, &1), &2)
+    commit = fn -> git!(run.worktree_path, ["commit", "--quiet", "--all", "-m", "mine"]) end
+
+    write.("README.md", "round one\n")
+    commit.()
+    waiting = finish(%{context | agent: agent, request: request})
+    :ok = decide(context, waiting, {:request_changes, "More"})
+    assert_receive {:agent_started, _agent, _request}
+    restart()
+    assert_receive {:agent_started, agent, request}
+    write.("two.txt", "round two\n")
+    waiting = finish(%{context | agent: agent, request: request})
+
+    assert {:ok, %{text: text, cut?: false}} = Runs.diff(Runs.get_run!(run.id))
+    assert text =~ "-hello"
+    assert text =~ "+round one"
+    assert text =~ "+round two"
+
+    {:ok, "review"} = decide(context, waiting, :approve)
+    assert git!(run.worktree_path, ["status", "--porcelain"]) == ""
+  end
 end

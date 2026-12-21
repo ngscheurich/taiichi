@@ -275,6 +275,18 @@ defmodule Taiichi.Runs do
     do: call(run_id, {:decide_inspection, user, inspection_id, decision})
 
   @doc """
+  What changed in the Run's worktree since its latest Operation began, for a Run
+  loaded by `get_run!/1`, as `Taiichi.Runs.Worktree.diff/2` returns it. It runs git
+  in the calling process, which can take a while in a large repository.
+  """
+  def diff(%Run{worktree_path: path, operations: operations}) do
+    case List.last(operations).base_commit do
+      nil -> {:error, {:git, "Taiichi has no record of the commit this Operation began at."}}
+      commit -> Worktree.diff(path, commit)
+    end
+  end
+
+  @doc """
   Issues a token that lets an Agent act on this Operation alone, through the MCP
   endpoint. Only its hash is stored, so the token cannot be read back; issuing
   another revokes this one. Returns `{:error, :not_open}` when the Operation has

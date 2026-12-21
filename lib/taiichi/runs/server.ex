@@ -316,6 +316,7 @@ defmodule Taiichi.Runs.Server do
         :keep_state_and_data
 
       is_nil(operation.agent_started_at) ->
+        store_base_commit(data, operation)
         {:keep_state, start_agent(data, station, name)}
 
       # Its Agent finished, and its work waits for an Inspection.
@@ -327,6 +328,20 @@ defmodule Taiichi.Runs.Server do
         {:keep_state, resume_interrupted(data, station, name, operation)}
     end
   end
+
+  # Before the Agent can commit anything. The Operation before this one has
+  # committed everything, so what differs from here is this Operation's work.
+  defp store_base_commit(%{worktree_path: path} = data, %{base_commit: nil}) when path != nil do
+    case Worktree.head(path) do
+      {:ok, commit} ->
+        store_on_operation(data, base_commit: commit)
+
+      {:error, {:git, output}} ->
+        Logger.error("Could not tell where Operation #{data.operation_id} begins: #{output}")
+    end
+  end
+
+  defp store_base_commit(_data, _operation), do: :ok
 
   # Without a session there is nothing to resume, and a fresh start is left to a
   # person: Taiichi cannot tell what the lost session did, and starting fresh

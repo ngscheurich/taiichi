@@ -7,6 +7,10 @@ defmodule Taiichi.Runs.Worktree do
 
   alias Taiichi.Git
 
+  # Enough for a person to read, and little enough for a page to show.
+  @max_diff_bytes 200_000
+  @diff_timeout to_timeout(second: 30)
+
   def path(run_id), do: Path.join(root(), "run-#{run_id}")
 
   def branch(run_id), do: "taiichi/run-#{run_id}"
@@ -24,6 +28,87 @@ defmodule Taiichi.Runs.Worktree do
     with {:ok, _} <- Git.run(path, ["add", "--all"]) do
       Git.run(path, ["commit", "--quiet", "--allow-empty", "--message", message])
     end
+  end
+
+  @doc "The commit that is the worktree's `HEAD`."
+  def head(path), do: Git.run(path, ["rev-parse", "--verify", "HEAD^{commit}"])
+
+  @doc """
+  What `commit/2` would now store that commit `base` does not have, as a summary for
+  each file and a patch: commits made since, uncommitted changes and untracked files.
+
+  Neither the worktree, its index nor its repository changes: git stages everything in
+  a copy of the index and writes to a directory that is removed afterwards.
+
+  Returns `{:ok, %{text: text, cut?: cut?}}`, or `{:error, {:git, output}}`. An Agent
+  wrote what is in it, so never show `text` as anything but plain text. It is valid
+  UTF-8, with a replacement character for other bytes and for characters that
+  would hide or reorder text. `cut?` says that it stops at `:max_bytes`.
+  """
+  def diff(path, base, opts \\ []) do
+    max = Keyword.get(opts, :max_bytes, @max_diff_bytes)
+    temporary = Path.join(System.tmp_dir!(), "taiichi-diff-#{Ecto.UUID.generate()}")
+
+    try do
+      with {:ok, env} <- copy_index(path, temporary),
+           limits = [env: env, timeout: @diff_timeout],
+           {:ok, _warnings, true} <-
+             Git.run_limited(
+               path,
+               git_options() ++ ["add", "--all"],
+               [max_bytes: 1_000_000, stderr_to_stdout: true] ++ limits
+             ),
+           {:ok, output, complete?} <-
+             Git.run_limited(path, git_options() ++ diff_args(base), [max_bytes: max] ++ limits) do
+        {:ok, %{text: plain_text(output), cut?: not complete?}}
+      else
+        {:ok, _warnings, false} -> {:error, {:git, "git add printed too many warnings."}}
+        {:error, reason} -> {:error, reason}
+      end
+    after
+      File.rm_rf(temporary)
+    end
+  end
+
+  # The repository's own objects are readable through `alternates`.
+  defp copy_index(path, temporary) do
+    git_path = &Git.run(path, ["rev-parse", "--path-format=absolute", "--git-path", &1])
+
+    with {:ok, index} <- git_path.("index"),
+         {:ok, objects} <- git_path.("objects") do
+      File.mkdir_p!(Path.join(temporary, "objects/info"))
+      File.chmod!(temporary, 0o700)
+      File.write!(Path.join(temporary, "objects/info/alternates"), objects <> "\n")
+      # Without a copy, git starts from an empty index.
+      File.cp(index, Path.join(temporary, "index"))
+
+      {:ok,
+       [
+         {"GIT_INDEX_FILE", Path.join(temporary, "index")},
+         {"GIT_OBJECT_DIRECTORY", Path.join(temporary, "objects")}
+       ]}
+    end
+  end
+
+  # No hooks, and no warnings about line endings.
+  defp git_options,
+    do: ~w(-c core.hooksPath=/dev/null -c core.safecrlf=false -c core.quotePath=false)
+
+  # The user's settings and the worktree's attributes could name programs to run.
+  defp diff_args(base) do
+    ~w(diff --cached --no-color --no-ext-diff --no-textconv --stat --patch
+       --src-prefix=a/ --dst-prefix=b/) ++ [base, "--"]
+  end
+
+  defp plain_text(output) do
+    output
+    |> String.replace_invalid()
+    |> String.replace("\r\n", "\n")
+    # Control characters, and those that change the direction of text.
+    |> String.replace(
+      ~r/[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}-\x{9F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u,
+      "\uFFFD"
+    )
   end
 
   @doc "Removes the worktree at `path`, discarding uncommitted changes. Its branch stays."
