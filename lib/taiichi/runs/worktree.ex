@@ -28,14 +28,27 @@ defmodule Taiichi.Runs.Worktree do
 
   Returns `{:error, {:off_branch, branch, commit}}` when the worktree is not on the
   Run's branch, as a commit there would be lost with the worktree, and
-  `{:error, {:git, output}}` when git fails.
+  `{:error, {:git, output}}` when git fails. With `tree`, from `diff/3`, it returns
+  `{:error, :worktree_changed}` when there is now something else to commit. A hook may
+  still change what it commits.
   """
-  def commit(path, run_id, message) do
+  def commit(path, run_id, message, tree \\ nil) do
     opts = [timeout: Application.get_env(:taiichi, :commit_timeout)]
 
     with :ok <- check_on_branch(path, run_id),
-         {:ok, _} <- Git.run(path, ["add", "--all"], opts) do
+         {:ok, _} <- Git.run(path, ["add", "--all"], opts),
+         :ok <- check_tree(path, tree) do
       Git.run(path, ["commit", "--quiet", "--allow-empty", "--message", message], opts)
+    end
+  end
+
+  defp check_tree(_path, nil), do: :ok
+
+  defp check_tree(path, tree) do
+    case Git.run(path, ["write-tree"]) do
+      {:ok, ^tree} -> :ok
+      {:ok, _another} -> {:error, :worktree_changed}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -83,10 +96,11 @@ defmodule Taiichi.Runs.Worktree do
   Neither the worktree, its index nor its repository changes: git stages everything in
   a copy of the index and writes to a directory that is removed afterwards.
 
-  Returns `{:ok, %{text: text, cut?: cut?}}`, or `{:error, {:git, output}}`. An Agent
+  Returns `{:ok, %{text: text, cut?: cut?, tree: tree}}`, or `{:error, {:git, output}}`. An Agent
   wrote what is in it, so never show `text` as anything but plain text. It is valid
   UTF-8, with a replacement character for other bytes and for characters that
-  would hide or reorder text. `cut?` says that it stops at `:max_bytes`.
+  would hide or reorder text. `cut?` says that it stops at `:max_bytes`. `tree`
+  identifies all that would be committed, for `commit/4`.
   """
   def diff(path, base, opts \\ []) do
     max = Keyword.get(opts, :max_bytes, @max_diff_bytes)
@@ -102,11 +116,21 @@ defmodule Taiichi.Runs.Worktree do
                git_options() ++ ["add", "--all"],
                [max_bytes: 1_000_000, stderr_to_stdout: true] ++ limits
              ),
+           {:ok, tree, true} <-
+             Git.run_limited(
+               path,
+               git_options() ++ ["write-tree"],
+               [max_bytes: 1_000, stderr_to_stdout: true] ++ limits
+             ),
            {:ok, output, complete?} <-
-             Git.run_limited(path, git_options() ++ diff_args(base), [max_bytes: max] ++ limits) do
-        {:ok, %{text: plain_text(output), cut?: not complete?}}
+             Git.run_limited(
+               path,
+               git_options() ++ diff_args(base),
+               [max_bytes: max, stderr: Path.join(temporary, "stderr")] ++ limits
+             ) do
+        {:ok, %{text: plain_text(output), cut?: not complete?, tree: String.trim(tree)}}
       else
-        {:ok, _warnings, false} -> {:error, {:git, "git add printed too many warnings."}}
+        {:ok, _warnings, false} -> {:error, {:git, "git printed too many warnings."}}
         {:error, reason} -> {:error, reason}
       end
     after
@@ -140,8 +164,9 @@ defmodule Taiichi.Runs.Worktree do
 
   # The user's settings and the worktree's attributes could name programs to run.
   defp diff_args(base) do
-    ~w(diff --cached --no-color --no-ext-diff --no-textconv --stat --patch
-       --src-prefix=a/ --dst-prefix=b/) ++ [base, "--"]
+    # Wide enough for any path, as git shortens those that do not fit.
+    ~w(diff --cached --no-color --no-ext-diff --no-textconv --patch
+       --stat=10000,9000 --stat-graph-width=40 --src-prefix=a/ --dst-prefix=b/) ++ [base, "--"]
   end
 
   defp plain_text(output) do

@@ -303,22 +303,22 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  defp decide(data, station, from, inspection, user, :approve) do
+  defp decide(data, station, from, inspection, user, {:approve, tree}) do
     decided = decided(inspection, user, outcome: :approved)
     params = artifact(inspection.draft)
-    complete_inspected(data, station, from, agent(data, station), params, decided)
+    complete_inspected(data, station, from, agent(data, station), params, decided, tree)
   end
 
   # Browsers may send line breaks as CRLF, which is no edit.
-  defp decide(data, station, from, inspection, user, {:edit_and_approve, markdown}) do
+  defp decide(data, station, from, inspection, user, {:edit_and_approve, markdown, tree}) do
     markdown = String.replace(markdown, "\r\n", "\n")
 
     if markdown == String.replace(inspection.draft || "", "\r\n", "\n") do
-      decide(data, station, from, inspection, user, :approve)
+      decide(data, station, from, inspection, user, {:approve, tree})
     else
       decided = decided(inspection, user, outcome: :approved, edited: true)
       params = artifact(markdown)
-      complete_inspected(data, station, from, agent(data, station), params, decided)
+      complete_inspected(data, station, from, agent(data, station), params, decided, tree)
     end
   end
 
@@ -369,9 +369,9 @@ defmodule Taiichi.Runs.Server do
     Ecto.Changeset.change(inspection, changes)
   end
 
-  defp complete_inspected(data, station, from, operator, params, decided) do
+  defp complete_inspected(data, station, from, operator, params, decided, tree \\ nil) do
     case check_left_running(data) do
-      :ok -> complete(data, station, {:caller, from}, operator, params, decided)
+      :ok -> complete(data, station, {:caller, from}, operator, params, decided, tree)
       {:error, reason} -> fail(data, station, {:caller, from}, reason)
     end
   end
@@ -762,9 +762,9 @@ defmodule Taiichi.Runs.Server do
   # Completes the open Operation as `operator`: a `%User{}` or `{:agent, name}`.
   # `by` is who hears whether that worked: `{:caller, from}` gets a reply, and
   # `{:agent, agent}` an Andon if it did not. `inspected` is the changeset that
-  # decides its Inspection, if it had one. Returns the `:gen_statem` transition, as
+  # decides its Inspection, if it had one, and `tree` what the person saw. Returns the `:gen_statem` transition, as
   # `finish_completion/3` and `fail/4` do.
-  defp complete(data, station, by, operator, params, inspected \\ nil) do
+  defp complete(data, station, by, operator, params, inspected \\ nil, tree \\ nil) do
     case next_station(data, station, params) do
       {:ok, next, disposition} ->
         completion = %{
@@ -777,7 +777,7 @@ defmodule Taiichi.Runs.Server do
         }
 
         if data.worktree_path do
-          commit = commit_worktree(data, station, operator)
+          commit = commit_worktree(data, station, operator, tree)
           data = %{data | completion: Map.put(completion, :commit, commit)}
           {:next_state, {:completing, station}, data}
         else
@@ -837,7 +837,7 @@ defmodule Taiichi.Runs.Server do
 
   defp by_agent?(%{by: {by, _}}), do: by == :agent
 
-  defp commit_worktree(data, station, operator) do
+  defp commit_worktree(data, station, operator, tree) do
     message = """
     Complete #{station} in Run #{data.run_id}
 
@@ -846,7 +846,7 @@ defmodule Taiichi.Runs.Server do
     Operator: #{operator_name(operator)}
     """
 
-    Task.async(fn -> Worktree.commit(data.worktree_path, data.run_id, message) end)
+    Task.async(fn -> Worktree.commit(data.worktree_path, data.run_id, message, tree) end)
   end
 
   # Returns once git and its hooks have ended.

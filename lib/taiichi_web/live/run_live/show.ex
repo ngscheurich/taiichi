@@ -269,13 +269,13 @@ defmodule TaiichiWeb.RunLive.Show do
     do: {:noreply, keep_inspection_form(socket, :feedback_form, params, :feedback)}
 
   def handle_event("approve", params, socket),
-    do: decide(socket, params["inspection-id"], :approve)
+    do: approve(socket, params["inspection-id"], &{:approve, &1})
 
   def handle_event("edit_and_approve", %{"edit" => %{"artifact" => artifact} = params}, socket)
       when is_binary(artifact) do
     socket
     |> keep_inspection_form(:edit_form, params, :edit)
-    |> decide(params["inspection_id"], {:edit_and_approve, artifact})
+    |> approve(params["inspection_id"], &{:edit_and_approve, artifact, &1})
   end
 
   def handle_event("request_changes", %{"feedback" => params}, socket) do
@@ -378,12 +378,33 @@ defmodule TaiichiWeb.RunLive.Show do
   def handle_async(:diff, {:exit, _reason}, socket),
     do: {:noreply, assign(socket, :diff, {:error, {:git, "Reload the page to try again."}})}
 
+  # What a person approves is the worktree as this page shows it to them.
+  defp approve(socket, inspection_id, decision) do
+    case socket.assigns.diff do
+      {:ok, %{tree: tree}} ->
+        decide(socket, inspection_id, decision.(tree))
+
+      # The page says so, and they approve all the same.
+      {:error, _reason} ->
+        decide(socket, inspection_id, decision.(nil))
+
+      nil ->
+        if parse_id(inspection_id) == inspection_id(socket.assigns.current),
+          do: {:noreply, put_flash(socket, :error, "Wait for the diff before you approve.")},
+          else: decide(socket, inspection_id, decision.(nil))
+    end
+  end
+
   defp decide(socket, inspection_id, decision) do
     %{run: run, current_scope: scope} = socket.assigns
 
     case Reviews.submit_inspection(scope, run.id, parse_id(inspection_id), decision) do
       {:error, reason} when reason in [:stale_inspection, :not_active] ->
         {:noreply, socket |> put_flash(:info, @stale_inspection) |> load_run()}
+
+      {:error, :worktree_changed} ->
+        message = "The worktree has changed since this diff. Look at the new one, then approve."
+        {:noreply, socket |> put_flash(:error, message) |> load_diff()}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
@@ -735,21 +756,25 @@ defmodule TaiichiWeb.RunLive.Show do
   end
 
   # Prepares the page for an Inspection it does not show yet. The diff is computed
-  # once for each: no Agent works while one waits.
+  # once for each: no Agent works while one waits. Should a person change the worktree,
+  # approving is refused and computes it again.
   defp load_inspection(socket, %{current: %{inspection: %{id: id}}}, %{inspection: %{id: id}}),
     do: socket
 
   defp load_inspection(socket, _shown, %{inspection: nil}), do: assign(socket, :diff, nil)
 
   defp load_inspection(socket, _shown, %{inspection: inspection}) do
-    run = socket.assigns.run
-
     socket
     |> assign(
-      diff: nil,
       edit_form: to_form(%{"artifact" => inspection.draft}, as: :edit),
       feedback_form: to_form(%{"feedback" => ""}, as: :feedback)
     )
+    |> load_diff()
+  end
+
+  defp load_diff(%{assigns: %{run: run}} = socket) do
+    socket
+    |> assign(:diff, nil)
     |> start_async(:diff, fn ->
       # Closing the page must not end this before its temporary files are removed.
       Process.flag(:trap_exit, true)

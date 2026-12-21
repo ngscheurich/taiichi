@@ -91,6 +91,19 @@ defmodule Taiichi.Runs.WorktreeDiffTest do
     assert text =~ "+a\uFFFDb\uFFFD[2Kc\n"
   end
 
+  test "names every file in full", context do
+    %{path: path, base: base} = context
+    file = Path.join(List.duplicate("a-directory-with-a-long-name", 12)) <> "/file.txt"
+    write(path, file, String.duplicate("line\n", 500))
+
+    assert {:ok, %{text: text}} = Worktree.diff(path, base)
+
+    assert [summary | _] = String.split(text, "\n")
+    assert summary =~ " #{file} "
+    # The bar of plus signs stays short.
+    assert String.length(summary) < String.length(file) + 60
+  end
+
   test "stops at the size limit, after naming the files", context do
     %{path: path, base: base} = context
     write(path, "big.txt", String.duplicate("é\n", 200_000))
@@ -137,7 +150,8 @@ defmodule Taiichi.Runs.WorktreeDiffTest do
   end
 
   test "is an error when git cannot tell", %{path: path, base: base} do
-    assert {:error, {:git, _}} = Worktree.diff(path, String.duplicate("0", 40))
+    assert {:error, {:git, output}} = Worktree.diff(path, String.duplicate("0", 40))
+    assert output =~ "bad object"
     # Broken, not removed: git would go up to the repository these tests are in.
     File.write!(Path.join(path, ".git"), "nonsense")
     assert {:error, {:git, output}} = Worktree.diff(path, base)

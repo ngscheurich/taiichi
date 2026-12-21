@@ -38,12 +38,15 @@ defmodule Taiichi.Git do
   as it is: git is stopped at that point. Returns `{:error, {:git, output}}` when it
   exits with an error or takes longer than `:timeout` milliseconds.
 
-  `:env` is a list of `{name, value}`. `:stderr_to_stdout` includes warnings.
+  `:env` is a list of `{name, value}`. What git says on stderr goes to the output with
+  `:stderr_to_stdout`, or to the file `:stderr`, from which an error then tells it.
   """
   def run_limited(dir, args, opts) do
     env = Enum.map(@env ++ Keyword.get(opts, :env, []), &port_env/1)
     stderr = if opts[:stderr_to_stdout], do: [:stderr_to_stdout], else: []
-    command = ["-c", ~s(exec git "$@" </dev/null), "git", "-C", dir | args]
+    script = ~s(stderr=$1; shift; exec git "$@" </dev/null)
+    script = if opts[:stderr], do: script <> ~s( 2>"$stderr"), else: script
+    command = ["-c", script, "git", opts[:stderr] || "", "-C", dir | args]
 
     port =
       Port.open(
@@ -52,7 +55,10 @@ defmodule Taiichi.Git do
       )
 
     deadline = System.monotonic_time(:millisecond) + Keyword.fetch!(opts, :timeout)
-    collect(port, "", Keyword.fetch!(opts, :max_bytes), deadline)
+
+    with {:error, {:git, output}} <-
+           collect(port, "", Keyword.fetch!(opts, :max_bytes), deadline),
+         do: {:error, {:git, with_stderr(output, opts[:stderr])}}
   end
 
   @doc """
@@ -91,6 +97,15 @@ defmodule Taiichi.Git do
       max(deadline - System.monotonic_time(:millisecond), 0) ->
         stop(port)
         {:error, {:git, String.trim("git took too long and was stopped.\n\n" <> output)}}
+    end
+  end
+
+  defp with_stderr(output, nil), do: output
+
+  defp with_stderr(output, file) do
+    case File.read(file) do
+      {:ok, stderr} when stderr != "" -> stderr |> String.replace_invalid() |> String.trim()
+      _nothing -> output
     end
   end
 

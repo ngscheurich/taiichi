@@ -157,7 +157,7 @@ defmodule Taiichi.NotificationsTest do
     message(run)
 
     {:ok, "review"} =
-      Runs.decide_inspection(context.scope, run.id, current(run).inspection.id, :approve)
+      Runs.decide_inspection(context.scope, run.id, current(run).inspection.id, {:approve, nil})
 
     assert message(run) =~ "Run #{run.id} arrived at Station “review”"
 

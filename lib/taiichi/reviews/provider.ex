@@ -11,17 +11,18 @@ defmodule Taiichi.Reviews.Provider do
   alias Taiichi.Accounts.Scope
 
   @typedoc """
-  - `:approve`: the Operation completes with the Agent's Artifact, as the
-    Inspection holds it;
-  - `{:edit_and_approve, markdown}`: it completes with this Artifact instead, and
-    the Agent stays the Operator;
+  - `{:approve, tree}`: the Operation completes with the Agent's Artifact, as the
+    Inspection holds it. `tree` is that of the diff the person was shown
+    (`Taiichi.Runs.diff/1`), or nil when they were told that there is none to show;
+  - `{:edit_and_approve, markdown, tree}`: it completes with this Artifact instead,
+    and the Agent stays the Operator;
   - `{:request_changes, feedback}`: the Agent's session resumes with the feedback;
   - `{:take_over, params}`: the person completes the Operation, with `params` as in
     `c:submit_review/4`.
   """
   @type decision ::
-          :approve
-          | {:edit_and_approve, String.t()}
+          {:approve, tree :: String.t() | nil}
+          | {:edit_and_approve, String.t(), tree :: String.t() | nil}
           | {:request_changes, String.t()}
           | {:take_over, map()}
 
@@ -40,6 +41,7 @@ defmodule Taiichi.Reviews.Provider do
                  | :station_artifact_required
                  | :feedback_required
                  | :no_session
+                 | :worktree_changed
                  | term()}
 
   @callback submit_review(

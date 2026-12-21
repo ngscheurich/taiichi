@@ -329,7 +329,8 @@ defmodule Taiichi.Runs do
   the scope's user. `decision` is a `t:Taiichi.Reviews.Provider.decision/0`.
 
   Approving uses the draft that this Inspection holds, whatever was submitted
-  since. Approving and taking over return `{:ok, next_station}` and have the errors
+  since, and returns `{:error, :worktree_changed}` when the worktree is no longer as
+  the diff showed it. Approving and taking over return `{:ok, next_station}` and have the errors
   of `complete_operation/4`. Requesting changes returns `:ok` once that is persisted
   and the Agent was started; an Agent that could not start is an Andon.
 

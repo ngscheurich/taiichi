@@ -51,6 +51,7 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
           phx-click="approve"
           phx-value-inspection-id={@current.inspection.id}
           phx-disable-with="Approving..."
+          disabled={is_nil(@diff)}
           class="btn btn-primary"
         >
           <.icon name="hero-check" class="size-5" /> Approve as is
@@ -75,7 +76,12 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
               rows="12"
               class="w-full textarea font-mono text-sm"
             />
-            <.button id="edit-and-approve" variant="primary" phx-disable-with="Approving...">
+            <.button
+              id="edit-and-approve"
+              variant="primary"
+              phx-disable-with="Approving..."
+              disabled={is_nil(@diff)}
+            >
               Approve with these edits
             </.button>
           </.form>

@@ -56,7 +56,7 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
   defp finish(%{agent: agent, request: request, view: view}, draft \\ "The plan") do
     :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft(draft)
     FakeInference.succeed(agent)
-    render_async(view)
+    render_async(view, 5000)
   end
 
   defp next_agent(context) do
@@ -77,7 +77,7 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     {:ok, later, _html} = live(conn, ~p"/runs/#{run}")
 
     for view <- [view, other, later] do
-      render_async(view)
+      render_async(view, 5000)
       assert has_element?(view, "#inspection-draft", "**The** <img src=x> plan")
       assert has_element?(view, "#inspection-diff", "+<img src=x onerror=alert(1)>")
       refute has_element?(view, "#inspection img")
@@ -115,6 +115,45 @@ defmodule TaiichiWeb.RunLiveInspectionTest do
     assert has_element?(view, ".operation-inspection .inspection-inspector", user.email)
     refute has_element?(view, ".inspection-edited")
     assert hd(Runs.get_run!(run.id).operations).artifact.body == "The plan"
+  end
+
+  test "shows the diff again instead of approving changes made since", context do
+    %{view: view, run: run} = context
+    finish(context)
+    assert has_element?(view, "#inspection-diff-empty")
+    File.write!(Path.join(run.worktree_path, "later.txt"), "unseen\n")
+
+    click(view, "#approve")
+    assert has_element?(view, "#flash-error", "has changed")
+    render_async(view, 5000)
+    assert has_element?(view, "#inspection-diff", "+unseen")
+
+    view |> form("#edit-and-approve-form", edit: %{artifact: "Better"}) |> render_submit()
+    assert has_element?(view, "#run-station", "check")
+  end
+
+  test "approves nothing before its diff is shown", context do
+    %{view: view, run: run, agent: agent, request: request, tmp_dir: dir} = context
+    # Staging this file waits for the file `go`.
+    attributes = Path.join(dir, "repo/.git/info/attributes")
+    File.mkdir_p!(Path.dirname(attributes))
+    File.write!(attributes, "slow.txt filter=slow\n")
+    filter = ~s(while [ ! -e "#{dir}/go" ]; do sleep 0.05; done; cat)
+    Taiichi.DataCase.git!(run.worktree_path, ["config", "filter.slow.clean", filter])
+    File.write!(Path.join(run.worktree_path, "slow.txt"), "slow\n")
+    :ok = request.mcp_token |> Runs.get_operation_by_token() |> Runs.store_draft("The plan")
+    FakeInference.succeed(agent)
+
+    assert has_element?(view, "#inspection-diff-loading")
+    assert has_element?(view, "#approve[disabled]")
+    render_click(view, "approve", %{"inspection-id" => to_string(inspection_id(run))})
+    assert has_element?(view, "#flash-error", "Wait")
+    assert has_element?(view, "#inspection")
+
+    File.touch!(Path.join(dir, "go"))
+    render_async(view, 5000)
+    click(view, "#approve")
+    assert has_element?(view, "#run-station", "check")
   end
 
   test "approves an edited Artifact, beside the Agent's last draft", context do

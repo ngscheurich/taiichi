@@ -90,8 +90,8 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
   - **take over**: they complete the **Operation** themselves;
   - **scrap** the **Run**.
 - Each draft and each piece of feedback is kept. Requested changes are a loop within one **Operation**, not **Rework**.
-- What a person approves is the draft they were shown. A decision from a page that shows an earlier draft is refused.
-- The diff is cut at 200,000 bytes, after a summary that names the changed files.
+- What a person approves is the draft and the diff they were shown. A decision from a page that shows an earlier draft is refused. So is an approval when the worktree has changed since its diff was computed; the page then shows the new one. A commit hook can still change what is committed. When the diff cannot be computed, the page says so and the person may approve without it.
+- The diff is cut at 200,000 bytes, after a summary that names the changed files in full.
 - An **Agent** resumed after an **Andon** or a restart is told the last feedback again. A fresh retry is given every draft and the feedback on it.
 - After an edit, the **Agent** stays the **Operator**. The **Inspection** records the person, that they edited, and the **Agent**'s last draft beside the approved **Artifact**.
 - **Inspection** goes through the Review provider. Phase 2 implements it for Local only, in the built-in UI.
