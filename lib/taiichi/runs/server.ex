@@ -17,7 +17,7 @@ defmodule Taiichi.Runs.Server do
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
   alias Taiichi.{Repo, Runs}
-  alias Taiichi.Runs.{Artifact, Run, Operation}
+  alias Taiichi.Runs.{Artifact, Run, Operation, Worktree}
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -42,7 +42,13 @@ defmodule Taiichi.Runs.Server do
       MapSet.new(Repo.all(from v in Operation, where: v.run_id == ^run_id, select: v.station))
 
     {:ok, operation.station,
-     %{run_id: run_id, definition: definition, operation_id: operation.id, visited: visited}}
+     %{
+       run_id: run_id,
+       definition: definition,
+       operation_id: operation.id,
+       visited: visited,
+       worktree_path: run.worktree_path
+     }}
   end
 
   @impl true
@@ -52,7 +58,7 @@ defmodule Taiichi.Runs.Server do
 
   def handle_event(
         {:call, from},
-        {:complete_operation, _operator_id, operation_id, _params},
+        {:complete_operation, _operator, operation_id, _params},
         _station,
         data
       )
@@ -62,15 +68,17 @@ defmodule Taiichi.Runs.Server do
 
   def handle_event(
         {:call, from},
-        {:complete_operation, operator_id, _operation_id, params},
+        {:complete_operation, operator, _operation_id, params},
         station,
         data
       ) do
     with {:ok, next, disposition} <- next_station(data, station, params),
+         :ok <- commit_worktree(data, station, operator),
          final? = Definition.final?(data.definition, next),
          {:ok, %{next_operation: operation}} <-
-           persist_completion(data, operator_id, params, {disposition, next}, final?) do
+           persist_completion(data, operator.id, params, {disposition, next}, final?) do
       if final? do
+        remove_worktree(data)
         {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
       else
         data = %{data | operation_id: operation.id, visited: MapSet.put(data.visited, next)}
@@ -87,8 +95,35 @@ defmodule Taiichi.Runs.Server do
     end
 
     case persist(scrap) do
-      {:ok, run} -> {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
-      {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+      {:ok, run} ->
+        remove_worktree(data)
+        {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+
+      {:error, reason} ->
+        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+    end
+  end
+
+  defp commit_worktree(%{worktree_path: nil}, _station, _operator), do: :ok
+
+  defp commit_worktree(data, station, operator) do
+    message = """
+    Complete #{station} in Run #{data.run_id}
+
+    Run: #{data.run_id}
+    Station: #{station}
+    Operator: #{operator.email}
+    """
+
+    with {:ok, _output} <- Worktree.commit(data.worktree_path, message), do: :ok
+  end
+
+  # The Run has already ended, so a worktree git cannot remove is only logged.
+  defp remove_worktree(%{worktree_path: nil}), do: :ok
+
+  defp remove_worktree(data) do
+    with {:error, {:git, output}} <- Worktree.remove(data.worktree_path) do
+      Logger.error("Could not remove the worktree of Run #{data.run_id}: #{output}")
     end
   end
 

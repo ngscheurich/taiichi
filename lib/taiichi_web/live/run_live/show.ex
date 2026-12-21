@@ -18,7 +18,12 @@ defmodule TaiichiWeb.RunLive.Show do
             :if={@run.status == :active}
             id="scrap-run"
             phx-click="scrap"
-            data-confirm="Scrap this Run? It cannot be resumed."
+            data-confirm={
+              if @run.worktree_path,
+                do:
+                  "Scrap this Run? It cannot be resumed, and uncommitted changes in its worktree are lost.",
+                else: "Scrap this Run? It cannot be resumed."
+            }
           >
             <.icon name="hero-x-circle" /> Scrap
           </.button>
@@ -43,6 +48,13 @@ defmodule TaiichiWeb.RunLive.Show do
         <h2 id="run-station" class="mt-1 font-mono text-xl font-semibold">{@current.station}</h2>
         <p :if={@current.description} id="run-station-description" class="mt-2 text-sm">
           {@current.description}
+        </p>
+        <p
+          :if={@run.status == :active && @run.worktree_path && is_nil(@current.agent)}
+          class="mt-3 text-sm"
+        >
+          Work in
+          <code id="run-worktree" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
         </p>
 
         <.form
@@ -233,6 +245,7 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message(:unknown_disposition), do: "Pick one of this Station's Dispositions."
   defp error_message(:artifact_required), do: "Rework needs an Artifact saying why."
   defp error_message(:station_artifact_required), do: "This Station needs an Artifact."
+  defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
   defp assign_run(socket, run) do

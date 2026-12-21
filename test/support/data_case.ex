@@ -52,6 +52,34 @@ defmodule Taiichi.DataCase do
     :ok
   end
 
+  @doc """
+  Creates a git repository with one commit in `tmp_dir` and returns its path.
+  Points `:worktree_root` at `tmp_dir` for the test: the sandbox reuses Run ids,
+  so a shared root would collide.
+  """
+  def git_repo_fixture(tmp_dir) do
+    root = Application.get_env(:taiichi, :worktree_root)
+    Application.put_env(:taiichi, :worktree_root, Path.join(tmp_dir, "worktrees"))
+    ExUnit.Callbacks.on_exit(fn -> Application.put_env(:taiichi, :worktree_root, root) end)
+
+    repo = Path.join(tmp_dir, "repo")
+    File.mkdir_p!(repo)
+    git!(repo, ["init", "--quiet", "--initial-branch=main"])
+    git!(repo, ["config", "user.name", "Test"])
+    git!(repo, ["config", "user.email", "test@example.com"])
+    git!(repo, ["config", "commit.gpgsign", "false"])
+    File.write!(Path.join(repo, "README.md"), "hello\n")
+    git!(repo, ["add", "-A"])
+    git!(repo, ["commit", "--quiet", "-m", "initial"])
+    repo
+  end
+
+  @doc "Runs git in `dir` and returns its trimmed output."
+  def git!(dir, args) do
+    {:ok, output} = Taiichi.Git.run(dir, args)
+    output
+  end
+
   @doc "Completes the Run's open Operation, whichever it is."
   def complete_open_operation(scope, run_id, params) do
     operation_id = Taiichi.Runs.current_step(Taiichi.Runs.get_run!(run_id)).operation_id

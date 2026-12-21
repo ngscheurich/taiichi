@@ -28,31 +28,34 @@ defmodule Taiichi.RunsTest do
         default_factory_id: factory.id
       })
 
-    %{factory: factory, project: project}
+    %{factory: factory, project: project, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
   end
 
-  test "start_run/3 persists a Run on the latest Factory Version with an Operation on start", %{
+  test "start_run/4 persists a Run on the latest Factory Version with an Operation on start", %{
     factory: factory,
-    project: project
+    project: project,
+    scope: scope
   } do
     {:ok, _} = Factories.update_factory(factory, %{definition: @definition <> "\n"})
     latest = factory |> Factories.list_factory_versions() |> List.last()
 
-    assert {:ok, %Run{} = run} = Runs.start_run(project, "fix.md", factory)
+    assert {:ok, %Run{} = run} = Runs.start_run(scope, project, "fix.md", factory)
 
     run = Runs.get_run!(run.id)
     assert run.task_path == "fix.md"
     assert run.project_id == project.id
     assert run.factory_version_id == latest.id
     assert run.status == :active
+    assert run.started_by_id == scope.user.id
     assert [%Operation{station: "plan", completed_at: nil}] = run.operations
   end
 
   test "an active Run has a supervised process found by Run id", %{
     factory: factory,
-    project: project
+    project: project,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
 
     pid = Runs.whereis(run.id)
     assert is_pid(pid)
@@ -65,13 +68,14 @@ defmodule Taiichi.RunsTest do
 
   test "a Task may have several concurrent Runs through different Factories", %{
     factory: factory,
-    project: project
+    project: project,
+    scope: scope
   } do
     {:ok, other} = Factories.create_factory(%{name: "Other", definition: @definition})
 
-    {:ok, a} = Runs.start_run(project, "fix.md", factory)
-    {:ok, b} = Runs.start_run(project, "fix.md", other)
-    {:ok, _} = Runs.start_run(project, "elsewhere.md", factory)
+    {:ok, a} = Runs.start_run(scope, project, "fix.md", factory)
+    {:ok, b} = Runs.start_run(scope, project, "fix.md", other)
+    {:ok, _} = Runs.start_run(scope, project, "elsewhere.md", factory)
 
     assert project |> Runs.list_runs("fix.md") |> Enum.map(& &1.id) |> Enum.sort() ==
              Enum.sort([a.id, b.id])
@@ -81,15 +85,17 @@ defmodule Taiichi.RunsTest do
 
   test "current_step/1 returns the open Operation and its Station's name and description", %{
     factory: factory,
-    project: project
+    project: project,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
     run = Runs.get_run!(run.id)
     [operation] = run.operations
 
     assert Runs.current_step(run) == %{
              operation_id: operation.id,
              station: "plan",
+             agent: nil,
              description: "Put together an approach",
              dispositions: [],
              artifact_required: false,
@@ -98,9 +104,9 @@ defmodule Taiichi.RunsTest do
   end
 
   describe "complete_operation/4" do
-    setup %{factory: factory, project: project} do
-      {:ok, run} = Runs.start_run(project, "fix.md", factory)
-      %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+    setup %{factory: factory, project: project, scope: scope} do
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+      %{run: run}
     end
 
     test "records the Operator and Artifact and opens an Operation on the next Station", %{
@@ -190,10 +196,10 @@ defmodule Taiichi.RunsTest do
         done: {}
     """
 
-    setup %{project: project} do
+    setup %{project: project, scope: scope} do
       {:ok, factory} = Factories.create_factory(%{name: "Review", definition: @review})
-      {:ok, run} = Runs.start_run(project, "fix.md", factory)
-      %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+      %{run: run}
     end
 
     test "requires a Disposition", %{run: run, scope: scope} do
@@ -241,7 +247,7 @@ defmodule Taiichi.RunsTest do
     end
   end
 
-  test "only Dispositions that lead back require an Artifact", %{project: project} do
+  test "only Dispositions that lead back require an Artifact", %{project: project, scope: scope} do
     definition = """
     routing:
       start: review
@@ -254,8 +260,7 @@ defmodule Taiichi.RunsTest do
     """
 
     {:ok, factory} = Factories.create_factory(%{name: "Derived", definition: definition})
-    {:ok, run} = Runs.start_run(project, "fix.md", factory)
-    scope = Taiichi.AccountsFixtures.user_scope_fixture()
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
 
     assert complete_open_operation(scope, run.id, %{"disposition" => "sent_back"}) ==
              {:error, :artifact_required}
@@ -280,10 +285,10 @@ defmodule Taiichi.RunsTest do
         done: {}
     """
 
-    setup %{project: project} do
+    setup %{project: project, scope: scope} do
       {:ok, factory} = Factories.create_factory(%{name: "Required", definition: @required})
-      {:ok, run} = Runs.start_run(project, "fix.md", factory)
-      %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+      %{run: run}
     end
 
     test "needs an Artifact on a single next", %{run: run, scope: scope} do
@@ -336,10 +341,10 @@ defmodule Taiichi.RunsTest do
         done: {}
     """
 
-    setup %{project: project} do
+    setup %{project: project, scope: scope} do
       {:ok, factory} = Factories.create_factory(%{name: "Branching", definition: @branching})
-      {:ok, run} = Runs.start_run(project, "fix.md", factory)
-      %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+      %{run: run}
     end
 
     test "is Rework once the Run has visited the target", %{run: run, scope: scope} do
@@ -392,9 +397,10 @@ defmodule Taiichi.RunsTest do
 
   test "scrap_run/1 persists the scrapped status and stops the Run's process", %{
     factory: factory,
-    project: project
+    project: project,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
     pid = Runs.whereis(run.id)
     ref = Process.monitor(pid)
 
@@ -407,9 +413,10 @@ defmodule Taiichi.RunsTest do
 
   test "a scrapped Run cannot be scrapped again or advanced", %{
     factory: factory,
-    project: project
+    project: project,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", factory)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
     {:ok, _} = Runs.scrap_run(run.id)
 
     assert Runs.scrap_run(run.id) == {:error, :not_active}

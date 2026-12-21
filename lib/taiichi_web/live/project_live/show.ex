@@ -11,6 +11,9 @@ defmodule TaiichiWeb.ProjectLive.Show do
         {@project.name}
         <:subtitle><span class="font-mono text-xs">{@project.task_dir}</span></:subtitle>
         <:actions>
+          <.button id="edit-project" navigate={~p"/projects/#{@project}/edit"}>
+            <.icon name="hero-pencil-square" /> Edit
+          </.button>
           <.button id="back-to-projects" navigate={~p"/projects"}>
             <.icon name="hero-arrow-left" /> Projects
           </.button>

@@ -13,34 +13,63 @@ defmodule Taiichi.Runs do
   alias Taiichi.Accounts.Scope
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
-  alias Taiichi.Runs.{Run, Server, Operation}
+  alias Taiichi.Runs.{Run, Server, Operation, Worktree}
 
   @doc """
   Starts a Run of the Task at `task_path` on the Factory's latest Factory
-  Version. The Run and its first Operation (on the `start` Station) are persisted
-  before its process starts and before this returns. Returns `{:error, reason}`
-  when the process cannot start; the Run stays active and a later rebuild
-  retries it.
+  Version, as the scope's user. The Run and its first Operation (on the `start`
+  Station) are persisted before its process starts and before this returns.
+  Returns `{:error, reason}` when the process cannot start; the Run stays active
+  and a later rebuild retries it.
+
+  A Run of a Project with a `repo_dir` gets its own worktree. Returns
+  `{:error, {:git, output}}`, keeping no Run, when git cannot create it, and
+  `{:error, :repo_dir_required}` when the Factory has Agents but the Project has
+  no `repo_dir`.
   """
-  def start_run(%Project{} = project, task_path, %Factory{} = factory) do
+  def start_run(%Scope{user: user}, %Project{} = project, task_path, %Factory{} = factory) do
     version = Factories.latest_version(factory)
     {:ok, definition} = Definition.parse(version.definition)
 
+    if definition.agents != %{} and is_nil(project.repo_dir) do
+      {:error, :repo_dir_required}
+    else
+      with {:ok, run} <- insert_run(user, project, task_path, version, definition),
+           {:ok, run} <- create_worktree(run, project.repo_dir),
+           {:ok, _pid} <- start_process(run.id),
+           do: {:ok, run}
+    end
+  end
+
+  defp insert_run(user, project, task_path, version, definition) do
     Multi.new()
     |> Multi.insert(:run, %Run{
       project_id: project.id,
       factory_version_id: version.id,
-      task_path: task_path
+      task_path: task_path,
+      started_by_id: user.id
     })
     |> Multi.insert(:operation, fn %{run: run} ->
       %Operation{run_id: run.id, station: definition.start}
     end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{run: run}} ->
-        with {:ok, _pid} <- start_process(run.id), do: {:ok, run}
+      {:ok, %{run: run}} -> {:ok, run}
+      {:error, _step, reason, _} -> {:error, reason}
+    end
+  end
 
-      {:error, _step, reason, _} ->
+  # Runs outside the insert's transaction: checking out a large repository would
+  # hold SQLite's write lock.
+  defp create_worktree(run, nil), do: {:ok, run}
+
+  defp create_worktree(run, repo_dir) do
+    case Worktree.create(repo_dir, run.id) do
+      {:ok, _output} ->
+        run |> Ecto.Changeset.change(worktree_path: Worktree.path(run.id)) |> Repo.update()
+
+      {:error, reason} ->
+        Repo.delete!(run)
         {:error, reason}
     end
   end
@@ -112,7 +141,8 @@ defmodule Taiichi.Runs do
   end
 
   @doc """
-  Scraps an active Run. Its process persists the new status, replies, then
+  Scraps an active Run. Its process persists the new status, removes the
+  worktree (discarding uncommitted changes, keeping the branch), replies, then
   stops. Returns `{:error, :not_active}` when the Run has no process.
   """
   def scrap_run(run_id), do: call(run_id, :scrap)
@@ -131,12 +161,14 @@ defmodule Taiichi.Runs do
   `"disposition"`, which a Station with several successors requires
   (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also
   requires an Artifact (`:artifact_required`), as does any completion on a
-  Station whose `artifact` is `required` (`:station_artifact_required`). Returns `{:ok, next_station}`;
-  reaching a Final Station completes the Run and stops its process. Returns
+  Station whose `artifact` is `required` (`:station_artifact_required`). Everything
+  in the Run's worktree is committed first; when git cannot, returns
+  `{:error, {:git, output}}` and the Operation stays open. Returns `{:ok, next_station}`;
+  reaching a Final Station completes the Run, removes its worktree and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """
   def complete_operation(%Scope{user: user}, run_id, operation_id, params) do
-    call(run_id, {:complete_operation, user.id, operation_id, params})
+    call(run_id, {:complete_operation, user, operation_id, params})
   end
 
   # Calls the Run's process. A process that is missing, or that stops while
@@ -150,7 +182,7 @@ defmodule Taiichi.Runs do
 
   @doc """
   The current step of a Run loaded by `get_run!/1`: its open (latest) Operation's
-  id and Station, with that Station's description, its Dispositions (sorted; `[]`
+  id and Station, with that Station's Agent (nil when a person performs it) and description, its Dispositions (sorted; `[]`
   unless it has several successors), whether the Station always requires an
   Artifact, and which of its Dispositions are Rework.
   """
@@ -163,6 +195,7 @@ defmodule Taiichi.Runs do
     %{
       operation_id: operation.id,
       station: operation.station,
+      agent: Definition.agent(definition, operation.station),
       description: definition.stations[operation.station].description,
       dispositions: dispositions,
       artifact_required: Definition.artifact_required?(definition, operation.station),

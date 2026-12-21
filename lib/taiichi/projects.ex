@@ -1,6 +1,7 @@
 defmodule Taiichi.Projects do
   @moduledoc """
-  Projects: named containers of Tasks, each with a default Factory.
+  Projects: named containers of Tasks, each with a default Factory
+  and, optionally, the local git checkout (`repo_dir`) its Runs work in.
   """
 
   import Ecto.Query
@@ -23,5 +24,11 @@ defmodule Taiichi.Projects do
     %Project{}
     |> Project.changeset(attrs)
     |> Repo.insert()
+  end
+
+  def update_project(%Project{} = project, attrs) do
+    project
+    |> Project.changeset(attrs)
+    |> Repo.update()
   end
 end

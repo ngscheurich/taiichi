@@ -64,12 +64,18 @@ defmodule TaiichiWeb.ProjectLiveTest do
     {:ok, view, _html} =
       view
       |> form("#project-form",
-        project: %{name: "Taiichi", task_dir: "/tmp/t", default_factory_id: factory.id}
+        project: %{
+          name: "Taiichi",
+          task_dir: "/tmp/t",
+          repo_dir: "/code/taiichi",
+          default_factory_id: factory.id
+        }
       )
       |> render_submit()
       |> follow_redirect(conn, ~p"/projects")
 
     assert [project] = Projects.list_projects()
+    assert project.repo_dir == "/code/taiichi"
     assert has_element?(view, "#projects-#{project.id}", "Taiichi")
   end
 
@@ -84,5 +90,26 @@ defmodule TaiichiWeb.ProjectLiveTest do
 
     assert has_element?(view, "#project-form", "can't be blank")
     assert Projects.list_projects() == []
+  end
+
+  test "edits a Project, setting its repo_dir", %{conn: conn, factory: factory} do
+    {:ok, project} =
+      Projects.create_project(%{
+        name: "Taiichi",
+        task_dir: "/tmp/t",
+        default_factory_id: factory.id
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/projects/#{project}")
+
+    {:ok, view, _html} =
+      view |> element("#edit-project") |> render_click() |> follow_redirect(conn)
+
+    view
+    |> form("#project-form", project: %{repo_dir: "/code/taiichi"})
+    |> render_submit()
+    |> follow_redirect(conn, ~p"/projects/#{project}")
+
+    assert %{name: "Taiichi", repo_dir: "/code/taiichi"} = Projects.get_project!(project.id)
   end
 end
