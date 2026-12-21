@@ -6,7 +6,8 @@ defmodule Taiichi.Runs.Server do
   A `:gen_statem` whose state is the current Station's name, so each transition
   to a new Operation is a state change. It loads everything from the database in
   `init/1`, so a restart (or a rebuild) needs only the Run id. Every
-  transition must be persisted before it is acknowledged.
+  transition must be persisted, by `Taiichi.Runs.Persistence`, before it is
+  acknowledged.
 
   Completing an Operation first commits the worktree, which can take as long as the
   repository's hooks do. A task does that, and the state is `{:completing, station}`
@@ -38,23 +39,19 @@ defmodule Taiichi.Runs.Server do
   # Queued on every arrival at a Station, ahead of any other event.
   @start_agent {:next_event, :internal, :start_agent}
 
-  import Ecto.Query
-
   require Logger
 
   alias Taiichi.Factories.Definition
-  alias Ecto.Multi
-  alias Taiichi.{Git, Inference, Notifications, Projects, Repo, Runs, Tasks}
+  alias Taiichi.{Git, Inference, Notifications, Projects, Runs, Tasks}
 
   alias Taiichi.Runs.{
     Activity,
     AgentInput,
     Andon,
-    Artifact,
     Inspection,
     Operation,
+    Persistence,
     RepositoryRules,
-    Run,
     Worktree
   }
 
@@ -72,14 +69,11 @@ defmodule Taiichi.Runs.Server do
   @impl true
   def init(run_id) do
     Process.flag(:trap_exit, true)
-    run = Repo.get!(Run, run_id) |> Repo.preload(:factory_version)
+    run = Persistence.get_run!(run_id)
     {:ok, definition} = Definition.parse(run.factory_version.definition)
 
-    operation =
-      Repo.one!(from v in Operation, where: v.run_id == ^run_id, order_by: [desc: v.id], limit: 1)
-
-    visited =
-      MapSet.new(Repo.all(from v in Operation, where: v.run_id == ^run_id, select: v.station))
+    operation = Persistence.latest_operation!(run_id)
+    visited = Persistence.visited_stations(run_id)
 
     # An earlier process may have died, and its Agent with it.
     Runs.broadcast(run_id, :run_changed)
@@ -195,7 +189,7 @@ defmodule Taiichi.Runs.Server do
       ) do
     # An Inspection is decided by its id, so that a page which does not show it
     # cannot complete the Operation past it.
-    with nil <- waiting_inspection(data),
+    with nil <- Persistence.waiting_inspection(data.operation_id),
          :ok <- check_andon_stored(data, station),
          :ok <- check_left_running(data) do
       complete(data, station, {:caller, from}, operator, params)
@@ -252,12 +246,12 @@ defmodule Taiichi.Runs.Server do
     name = Definition.agent(data.definition, station)
 
     # An Andon is retried once, so a second request finds another one or none.
-    with %Andon{id: ^andon_id} = andon <- open_andon(data),
+    with %Andon{id: ^andon_id} = andon <- Persistence.open_andon(data.operation_id),
          {:ok, session} <- session_to_retry(data, how),
-         {:ok, _} <- persist_retry(data, andon, user, how, note) do
+         {:ok, _} <- Persistence.retry_andon(andon, user, how, note) do
       # Whoever loads the Run now first waits for the Agent to have started.
       Runs.broadcast(data.run_id, :run_changed)
-      feedback = last_feedback(data)
+      feedback = Persistence.last_feedback(data.operation_id)
       message = session && {session, AgentInput.resume(data.definition, station, feedback, note)}
       {:keep_state, start_agent(data, station, name, message), [{:reply, from, :ok}]}
     else
@@ -268,7 +262,7 @@ defmodule Taiichi.Runs.Server do
 
   # Decided once, so a second request finds another Inspection or none.
   def handle_event({:call, from}, {:decide_inspection, user, id, decision}, station, data) do
-    case waiting_inspection(data) do
+    case Persistence.waiting_inspection(data.operation_id) do
       %Inspection{id: ^id} = inspection -> decide(data, station, from, inspection, user, decision)
       _none_or_another -> fail(data, station, {:caller, from}, :stale_inspection)
     end
@@ -285,13 +279,9 @@ defmodule Taiichi.Runs.Server do
   def handle_event(:info, _message, _station, _data), do: :keep_state_and_data
 
   def handle_event({:call, from}, :scrap, _station, data) do
-    scrap = fn ->
-      Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: :scrapped) |> Repo.update()
-    end
-
     with :ok <- check_left_running(data),
          :ok <- check_saved(data),
-         {:ok, run} <- persist(scrap) do
+         {:ok, run} <- Persistence.scrap_run(data.run_id) do
       stop_agent(data)
       # Stopping an Agent may fail, and it may still have waited for an earlier one.
       case check_left_running(%{data | agent: nil}) do
@@ -341,7 +331,7 @@ defmodule Taiichi.Runs.Server do
 
     with false <- blank?(feedback),
          {:ok, session} <- session_to_retry(data, :resume),
-         {:ok, _} <- persist_changes_requested(data, decided) do
+         {:ok, _} <- Persistence.request_changes(data.operation_id, decided) do
       Runs.broadcast(data.run_id, :run_changed)
       message = {session, AgentInput.request_changes(data.definition, station, feedback)}
       data = start_agent(data, station, Definition.agent(data.definition, station), message)
@@ -350,17 +340,6 @@ defmodule Taiichi.Runs.Server do
       true -> fail(data, station, {:caller, from}, :feedback_required)
       {:error, reason} -> fail(data, station, {:caller, from}, reason)
     end
-  end
-
-  # In one step, so that the Operation always either waits for an Inspection or has
-  # an Agent at work.
-  defp persist_changes_requested(data, decided) do
-    Multi.new()
-    |> Multi.update(:inspection, decided)
-    |> Multi.update_all(:operation, open_operation(data),
-      set: Operation.agent_started_by_person()
-    )
-    |> then(&persist(fn -> Repo.transaction(&1) end))
   end
 
   defp artifact(markdown), do: %{"artifact" => markdown}
@@ -391,18 +370,12 @@ defmodule Taiichi.Runs.Server do
 
   defp check_left_running(_data), do: :ok
 
-  defp waiting_inspection(data) do
-    Repo.one(
-      from i in Inspection, where: i.operation_id == ^data.operation_id and is_nil(i.decided_at)
-    )
-  end
-
   # On arrival, or when the Run's process has restarted.
   defp arrive(data, station, name) do
-    operation = Repo.get!(Operation, data.operation_id)
+    operation = Persistence.get_operation!(data.operation_id)
 
     cond do
-      open_andon(data) ->
+      Persistence.open_andon(data.operation_id) ->
         :keep_state_and_data
 
       is_nil(operation.agent_started_at) ->
@@ -424,7 +397,7 @@ defmodule Taiichi.Runs.Server do
   defp store_base_commit(%{worktree_path: path} = data, %{base_commit: nil}) when path != nil do
     case Worktree.head(path) do
       {:ok, commit} ->
-        store_on_operation(data, base_commit: commit)
+        Persistence.update_operation(data.operation_id, base_commit: commit)
 
       {:error, {:git, output}} ->
         Logger.error("Could not tell where Operation #{data.operation_id} begins: #{output}")
@@ -450,10 +423,10 @@ defmodule Taiichi.Runs.Server do
 
   # Counted before the Agent starts, so that no crash goes uncounted.
   defp resume_interrupted(data, station, name, operation) do
-    case store_on_operation(data, resume_count: operation.resume_count + 1) do
+    case Persistence.update_operation(data.operation_id, resume_count: operation.resume_count + 1) do
       {:ok, _} ->
-        feedback = last_feedback(data)
-        note = last_note(data)
+        feedback = Persistence.last_feedback(data.operation_id)
+        note = Persistence.last_note(data.operation_id)
         message = AgentInput.resume_interrupted(data.definition, station, feedback, note)
         start_agent(data, station, name, {operation.session_id, message})
 
@@ -461,28 +434,6 @@ defmodule Taiichi.Runs.Server do
         raise_andon(data, station, :interrupted)
         data
     end
-  end
-
-  # What the person who last requested changes wrote. An Agent that has not finished
-  # since may not have read it.
-  defp last_feedback(data) do
-    Repo.one(
-      from i in Inspection,
-        where: i.operation_id == ^data.operation_id and i.outcome == :changes_requested,
-        order_by: [desc: i.id],
-        limit: 1,
-        select: i.feedback
-    )
-  end
-
-  defp last_note(data) do
-    Repo.one(
-      from a in Andon,
-        where: a.operation_id == ^data.operation_id,
-        order_by: [desc: a.id],
-        limit: 1,
-        select: a.note
-    )
   end
 
   # Starts an Agent and returns the data that holds it. `resume` is
@@ -515,7 +466,7 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp launch(data, provider, request) do
-    with {:ok, _} <- store_on_operation(data, Operation.agent_started()),
+    with {:ok, _} <- Persistence.update_operation(data.operation_id, Operation.agent_started()),
          {:error, reason} <- provider.start_link(request),
          do: {:error, {:not_started, reason}}
   catch
@@ -528,9 +479,10 @@ defmodule Taiichi.Runs.Server do
   # Without an Agent at work, a person completes the Operation of an agent Station
   # only from an Andon (or an Inspection, which has a way of its own).
   defp check_andon_stored(data, station) do
-    if Definition.agent(data.definition, station) && is_nil(open_andon(data)),
-      do: {:error, :andon_not_stored},
-      else: :ok
+    if Definition.agent(data.definition, station) &&
+         is_nil(Persistence.open_andon(data.operation_id)),
+       do: {:error, :andon_not_stored},
+       else: :ok
   end
 
   # Stops the Run, with the cause persisted before anyone hears of it. Whoever
@@ -555,7 +507,7 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp store_and_announce(data, station, andon, reason) do
-    case store_andon(data, andon, reason) do
+    case Persistence.insert_andon(andon, session_lost?(reason)) do
       {:ok, _} ->
         Runs.broadcast(data.run_id, :run_changed)
         # The person's email address stays in Taiichi.
@@ -574,50 +526,17 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  defp store_andon(data, andon, reason) do
-    ended = Operation.agent_ended()
-    ended = if session_lost?(reason), do: [session_id: nil] ++ ended, else: ended
-
-    Multi.new()
-    |> Multi.insert(:andon, andon)
-    |> Multi.update_all(:operation, open_operation(data), set: ended)
-    |> then(&persist(fn -> Repo.transaction(&1) end))
-  end
-
   defp session_lost?({:agent_exit, {:shutdown, :session_not_found}, _message}), do: true
   defp session_lost?(_reason), do: false
 
   defp session_to_retry(_data, :fresh), do: {:ok, nil}
 
   defp session_to_retry(data, :resume) do
-    case Repo.get!(Operation, data.operation_id).session_id do
+    case Persistence.get_operation!(data.operation_id).session_id do
       nil -> {:error, :no_session}
       session_id -> {:ok, session_id}
     end
   end
-
-  # In one step, so that the Operation never looks like one that waits for an
-  # Inspection.
-  defp persist_retry(data, andon, user, how, note) do
-    now = DateTime.utc_now(:second)
-    started = Operation.agent_started_by_person(now)
-    retried = [retried_at: now, retried_by_id: user.id, note: note]
-    fresh = Operation.fresh_session(Repo.get!(Operation, data.operation_id))
-    started = if how == :fresh, do: fresh ++ started, else: started
-
-    Multi.new()
-    |> Multi.update(:andon, Ecto.Changeset.change(andon, retried))
-    |> Multi.update_all(:operation, open_operation(data), set: started)
-    |> then(&persist(fn -> Repo.transaction(&1) end))
-  end
-
-  defp open_andon(data) do
-    Repo.one(
-      from a in Andon, where: a.operation_id == ^data.operation_id and is_nil(a.retried_at)
-    )
-  end
-
-  defp open_operation(data), do: from(o in Operation, where: o.id == ^data.operation_id)
 
   defp stop_agent(%{agent: nil}), do: :ok
 
@@ -686,15 +605,15 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp handle_agent_event({:session, session_id}, data) do
-    store_on_operation(data, session_id: session_id)
+    Persistence.update_operation(data.operation_id, session_id: session_id)
     :keep_state_and_data
   end
 
   defp handle_agent_event({:result, result}, data) do
     # Of its whole session, so it replaces what the same session reported before.
     if result.cost_usd do
-      earlier = Repo.get!(Operation, data.operation_id).earlier_cost_usd
-      store_on_operation(data, cost_usd: earlier + result.cost_usd)
+      earlier = Persistence.get_operation!(data.operation_id).earlier_cost_usd
+      Persistence.update_operation(data.operation_id, cost_usd: earlier + result.cost_usd)
     end
 
     {:keep_state, put_in(data.agent.result, result)}
@@ -703,7 +622,7 @@ defmodule Taiichi.Runs.Server do
   defp handle_agent_event({:activity, event}, data) do
     with %Activity{} = activity <- Activity.from_event(event, data.agent.redact),
          activity = %{activity | operation_id: data.operation_id},
-         {:ok, activity} <- persist(fn -> Repo.insert(activity) end) do
+         {:ok, activity} <- Persistence.insert_activity(activity) do
       Runs.broadcast(data.run_id, {:activity, activity})
     end
 
@@ -746,16 +665,9 @@ defmodule Taiichi.Runs.Server do
   end
 
   # Persisted before anyone hears of it. Whoever should know that an Inspection
-  # waits is told here. The token goes first, and the draft is read in the same
-  # transaction: nothing the Agent left behind can then submit another one.
+  # waits is told here.
   defp hold_for_inspection(data, station, name) do
-    Multi.new()
-    |> Multi.update_all(:operation, open_operation(data), set: Operation.agent_ended())
-    |> Multi.insert(:inspection, fn _changes ->
-      %Inspection{operation_id: data.operation_id, draft: draft(data)}
-    end)
-    |> then(&persist(fn -> Repo.transaction(&1) end))
-    |> case do
+    case Persistence.insert_inspection(data.operation_id) do
       {:ok, _} ->
         Runs.broadcast(data.run_id, :run_changed)
         Notifications.notify(data.run_id, station, {:inspection_waiting, name})
@@ -765,13 +677,7 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  defp draft(data), do: Repo.get!(Operation, data.operation_id).draft
-
-  defp store_on_operation(data, changes) do
-    persist(fn ->
-      {:ok, Repo.update_all(open_operation(data), set: changes)}
-    end)
-  end
+  defp draft(data), do: Persistence.get_operation!(data.operation_id).draft
 
   # Completes the open Operation as `operator`: a `%User{}` or `{:agent, name}`.
   # `by` is who hears whether that worked: `{:caller, from}` gets a reply, and
@@ -807,7 +713,7 @@ defmodule Taiichi.Runs.Server do
     final? = is_nil(next) or Definition.final?(data.definition, next)
     next = next || station
 
-    case persist_completion(data, completion, final?) do
+    case Persistence.complete_operation(data.run_id, data.operation_id, completion, final?) do
       {:ok, changes} ->
         if final?, do: remove_worktree(data)
         Runs.broadcast(data.run_id, :run_changed)
@@ -872,9 +778,6 @@ defmodule Taiichi.Runs.Server do
   defp operator_name({:agent, name}), do: name
   defp operator_name(user), do: user.email
 
-  defp operator_fields({:agent, name}), do: [operator_agent: name]
-  defp operator_fields(user), do: [operator_id: user.id]
-
   # The Run has already ended, so a worktree git cannot remove is only logged.
   defp remove_worktree(%{worktree_path: nil}), do: :ok
 
@@ -932,63 +835,4 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp blank?(value), do: not is_binary(value) or String.trim(value) == ""
-
-  # Runs a write, turning a raised database error into `{:error, reason}` so
-  # the process keeps its state and the caller gets an answer.
-  defp persist(fun) do
-    case fun.() do
-      {:ok, result} -> {:ok, result}
-      {:error, _step, reason, _changes} -> {:error, reason}
-      {:error, reason} -> {:error, reason}
-    end
-  rescue
-    exception ->
-      Logger.error(
-        "Run persistence failed: " <> Exception.format(:error, exception, __STACKTRACE__)
-      )
-
-      {:error, :persistence_failed}
-  end
-
-  # Completes the open Operation, stores its Artifact and opens an Operation on `next`.
-  # A Final Station's Operation is completed on arrival and completes the Run.
-  defp persist_completion(data, %{next: next} = completion, final?) do
-    now = DateTime.utc_now(:second)
-    completed = [completed_at: now] ++ operator_fields(completion.operator)
-
-    Multi.new()
-    |> Multi.update_all(:operation, from(v in Operation, where: v.id == ^data.operation_id),
-      set: [disposition: completion.disposition] ++ completed
-    )
-    |> insert_artifact(data.operation_id, completion.params["artifact"])
-    |> decide_inspection(completion.inspected)
-    |> then(fn multi ->
-      operation = %Operation{run_id: data.run_id, station: next}
-      operation = if final?, do: struct!(operation, completed), else: operation
-      if next, do: Multi.insert(multi, :next_operation, operation), else: multi
-    end)
-    |> then(fn multi ->
-      if final? do
-        Multi.update_all(multi, :run, from(r in Run, where: r.id == ^data.run_id),
-          set: [status: :completed, updated_at: now]
-        )
-      else
-        multi
-      end
-    end)
-    |> then(&persist(fn -> Repo.transaction(&1) end))
-  end
-
-  defp decide_inspection(multi, nil), do: multi
-  defp decide_inspection(multi, inspected), do: Multi.update(multi, :inspection, inspected)
-
-  defp insert_artifact(multi, operation_id, body) when is_binary(body) do
-    if String.trim(body) == "" do
-      multi
-    else
-      Multi.insert(multi, :artifact, %Artifact{operation_id: operation_id, body: body})
-    end
-  end
-
-  defp insert_artifact(multi, _operation_id, _body), do: multi
 end
