@@ -155,15 +155,48 @@ defmodule Taiichi.Runs do
   def current_step(%Run{operations: operations} = run) do
     operation = List.last(operations)
     definition = definition(run)
-    station = definition.stations[operation.station]
+    visited = MapSet.new(operations, & &1.station)
+    dispositions = Definition.dispositions(definition, operation.station)
 
     %{
       operation_id: operation.id,
       station: operation.station,
-      description: station.description,
-      dispositions: Definition.dispositions(definition, operation.station),
-      rework: station.rework
+      description: definition.stations[operation.station].description,
+      dispositions: dispositions,
+      rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1))
     }
+  end
+
+  @doc """
+  Whether choosing `disposition` at `station` is Rework, given the Stations the
+  Run has `visited` (including `station`): its target is on every path from
+  `start` to `station` (`Definition.rework?/3`), or the Run has already been there.
+  """
+  def rework?(%Definition{} = definition, visited, station, disposition) do
+    case definition.stations[station].next do
+      %{^disposition => target} ->
+        Definition.rework?(definition, station, disposition) or target in visited
+
+      _ ->
+        false
+    end
+  end
+
+  @doc "The ids of a Run's Operations completed with a Rework Disposition, for a Run loaded by `get_run!/1`."
+  def rework_operation_ids(%Run{operations: operations} = run) do
+    definition = definition(run)
+
+    {ids, _visited} =
+      Enum.reduce(operations, {MapSet.new(), MapSet.new()}, fn operation, {ids, visited} ->
+        visited = MapSet.put(visited, operation.station)
+
+        if operation.disposition &&
+             rework?(definition, visited, operation.station, operation.disposition),
+           do: {MapSet.put(ids, operation.id), visited},
+           else: {ids, visited}
+      end)
+
+    ids
   end
 
   @doc "The parsed definition of a Run's Factory Version, which must be preloaded."

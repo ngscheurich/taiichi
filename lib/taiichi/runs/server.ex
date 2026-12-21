@@ -16,7 +16,7 @@ defmodule Taiichi.Runs.Server do
 
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
-  alias Taiichi.Repo
+  alias Taiichi.{Repo, Runs}
   alias Taiichi.Runs.{Artifact, Run, Operation}
 
   def child_spec(run_id) do
@@ -38,8 +38,11 @@ defmodule Taiichi.Runs.Server do
     operation =
       Repo.one!(from v in Operation, where: v.run_id == ^run_id, order_by: [desc: v.id], limit: 1)
 
+    visited =
+      MapSet.new(Repo.all(from v in Operation, where: v.run_id == ^run_id, select: v.station))
+
     {:ok, operation.station,
-     %{run_id: run_id, definition: definition, operation_id: operation.id}}
+     %{run_id: run_id, definition: definition, operation_id: operation.id, visited: visited}}
   end
 
   @impl true
@@ -63,14 +66,15 @@ defmodule Taiichi.Runs.Server do
         station,
         data
       ) do
-    with {:ok, next, disposition} <- next_station(data.definition, station, params),
+    with {:ok, next, disposition} <- next_station(data, station, params),
          final? = Definition.final?(data.definition, next),
          {:ok, %{next_operation: operation}} <-
            persist_completion(data, operator_id, params, {disposition, next}, final?) do
       if final? do
         {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
       else
-        {:next_state, next, %{data | operation_id: operation.id}, [{:reply, from, {:ok, next}}]}
+        data = %{data | operation_id: operation.id, visited: MapSet.put(data.visited, next)}
+        {:next_state, next, data, [{:reply, from, {:ok, next}}]}
       end
     else
       {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
@@ -90,14 +94,14 @@ defmodule Taiichi.Runs.Server do
 
   # A Station with several successors needs a known Disposition; a Rework
   # Disposition also needs an Artifact.
-  defp next_station(definition, station, params) do
-    case definition.stations[station].next do
+  defp next_station(data, station, params) do
+    case data.definition.stations[station].next do
       next when is_binary(next) -> {:ok, next, nil}
-      next -> pick_disposition(definition, station, next, params)
+      next -> pick_disposition(data, station, next, params)
     end
   end
 
-  defp pick_disposition(definition, station, next, params) do
+  defp pick_disposition(data, station, next, params) do
     disposition = params["disposition"]
 
     cond do
@@ -107,7 +111,8 @@ defmodule Taiichi.Runs.Server do
       not Map.has_key?(next, disposition) ->
         {:error, :unknown_disposition}
 
-      Definition.rework?(definition, station, disposition) and blank?(params["artifact"]) ->
+      Runs.rework?(data.definition, data.visited, station, disposition) and
+          blank?(params["artifact"]) ->
         {:error, :artifact_required}
 
       true ->

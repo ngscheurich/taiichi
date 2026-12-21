@@ -263,6 +263,78 @@ defmodule Taiichi.RunsTest do
              complete_open_operation(scope, run.id, %{"disposition" => "rejected"})
   end
 
+  describe "Rework back to a Station that some path skips" do
+    @branching """
+    routing:
+      start: plan
+      stations:
+        plan:
+          next:
+            quick: implement
+            careful: design
+        design:
+          next: implement
+        implement:
+          next:
+            rejected: design
+            approved: done
+        done: {}
+    """
+
+    setup %{project: project} do
+      {:ok, factory} = Factories.create_factory(%{name: "Branching", definition: @branching})
+      {:ok, run} = Runs.start_run(project, "fix.md", factory)
+      %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+    end
+
+    test "is Rework once the Run has visited the target", %{run: run, scope: scope} do
+      assert {:ok, "design"} =
+               complete_open_operation(scope, run.id, %{"disposition" => "careful"})
+
+      assert {:ok, "implement"} = complete_open_operation(scope, run.id, %{})
+
+      assert Runs.current_step(Runs.get_run!(run.id)).rework == ["rejected"]
+
+      assert complete_open_operation(scope, run.id, %{"disposition" => "rejected"}) ==
+               {:error, :artifact_required}
+
+      assert {:ok, "design"} =
+               complete_open_operation(scope, run.id, %{
+                 "disposition" => "rejected",
+                 "artifact" => "Rethink it."
+               })
+
+      run = Runs.get_run!(run.id)
+      rejection = Enum.find(run.operations, &(&1.disposition == "rejected"))
+      assert Runs.rework_operation_ids(run) == MapSet.new([rejection.id])
+    end
+
+    test "is not Rework when the Run never visited the target", %{run: run, scope: scope} do
+      assert {:ok, "implement"} =
+               complete_open_operation(scope, run.id, %{"disposition" => "quick"})
+
+      assert Runs.current_step(Runs.get_run!(run.id)).rework == []
+
+      assert {:ok, "design"} =
+               complete_open_operation(scope, run.id, %{"disposition" => "rejected"})
+
+      assert Runs.rework_operation_ids(Runs.get_run!(run.id)) == MapSet.new()
+    end
+
+    test "counts visits from before the Run's process restarted", %{run: run, scope: scope} do
+      assert {:ok, "design"} =
+               complete_open_operation(scope, run.id, %{"disposition" => "careful"})
+
+      assert {:ok, "implement"} = complete_open_operation(scope, run.id, %{})
+
+      stop_run_processes()
+      :ok = Runs.rebuild_runs()
+
+      assert complete_open_operation(scope, run.id, %{"disposition" => "rejected"}) ==
+               {:error, :artifact_required}
+    end
+  end
+
   test "scrap_run/1 persists the scrapped status and stops the Run's process", %{
     factory: factory,
     project: project

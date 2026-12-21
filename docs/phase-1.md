@@ -44,7 +44,7 @@ Taiichi does not touch the code repository. There is no deployment work; remote 
 - One parser turns YAML into a validated definition or a list of path-addressed errors (`routing.stations.review.next.approved: unknown station "dne"`). Saving and starting a **Run** both use it.
 - Validation rejects a missing `start`, unknown `next` targets, unreachable **Stations**, and **Factories** with no reachable **Final Station**.
 - `next` may be a single **Station** name or a map of **Disposition** to **Station**; a one-entry map is allowed.
-- A **Disposition** is **Rework** when it leads back to a **Station** that every path from `start` to its own **Station** passes through. This is derived from the **Routing**, not declared.
+- A **Disposition** is **Rework** when it leads back to a **Station** that every path from `start` to its own **Station** passes through, or that the **Run** has already visited. This is derived, not declared.
 
 ## Runs
 

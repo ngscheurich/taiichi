@@ -2,7 +2,6 @@ defmodule TaiichiWeb.RunLive.Show do
   use TaiichiWeb, :live_view
 
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
-  alias Taiichi.Factories.Definition
 
   @impl true
   def render(assigns) do
@@ -104,7 +103,7 @@ defmodule TaiichiWeb.RunLive.Show do
                   :if={operation.disposition}
                   class={[
                     "operation-disposition badge badge-sm ml-2 font-mono",
-                    if(Definition.rework?(@definition, operation.station, operation.disposition),
+                    if(operation.id in @rework_ids,
                       do: "badge-error",
                       else: "badge-success"
                     )
@@ -235,7 +234,11 @@ defmodule TaiichiWeb.RunLive.Show do
 
   defp assign_run(socket, run) do
     socket
-    |> assign(run: run, current: Runs.current_step(run), definition: Runs.definition(run))
+    |> assign(
+      run: run,
+      current: Runs.current_step(run),
+      rework_ids: Runs.rework_operation_ids(run)
+    )
     |> assign(:form, to_form(%{"artifact" => "", "disposition" => nil}, as: :operation))
     |> stream(:operations, run.operations, reset: true)
   end
