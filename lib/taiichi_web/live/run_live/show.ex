@@ -1,11 +1,15 @@
 defmodule TaiichiWeb.RunLive.Show do
   use TaiichiWeb, :live_view
 
+  @stale_inspection "This Inspection was dealt with elsewhere. Showing the latest."
+
   # How much of an Agent's activity to load at a time.
   @page 100
 
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
   alias Taiichi.Runs.{Activity, Operation}
+
+  import TaiichiWeb.RunLive.InspectionComponents
 
   @impl true
   def render(assigns) do
@@ -79,7 +83,10 @@ defmodule TaiichiWeb.RunLive.Show do
         </div>
 
         <.completion_form
-          :if={@run.status == :active && !@agent_running? && is_nil(@current.andon)}
+          :if={
+            @run.status == :active && !@agent_running? && is_nil(@current.andon) &&
+              is_nil(@current.inspection)
+          }
           form={@form}
           current={@current}
           class="mt-6"
@@ -93,6 +100,17 @@ defmodule TaiichiWeb.RunLive.Show do
         form={@form}
         note_form={@note_form}
       />
+
+      <.inspection_panel
+        :if={@current.inspection}
+        current={@current}
+        diff={@diff}
+        edit_form={@edit_form}
+        feedback_form={@feedback_form}
+        worktree_path={@run.worktree_path}
+      >
+        <:take_over><.completion_form form={@form} current={@current} /></:take_over>
+      </.inspection_panel>
 
       <.activity_panel
         :if={@shown}
@@ -139,6 +157,7 @@ defmodule TaiichiWeb.RunLive.Show do
               class="operation-artifact mt-3 rounded bg-base-200 p-3"
               body={operation.artifact.body}
             />
+            <.inspection_history inspections={operation.inspections} />
             <button
               :if={operation.agent_started_at}
               id={"show-activity-#{operation.id}"}
@@ -169,7 +188,7 @@ defmodule TaiichiWeb.RunLive.Show do
      socket
      |> assign(:page_title, title)
      |> assign(title: title, project: project, task: task, run: run)
-     |> assign(shown: nil, following?: true)
+     |> assign(shown: nil, following?: true, diff: nil)
      |> load_run()}
   end
 
@@ -179,11 +198,18 @@ defmodule TaiichiWeb.RunLive.Show do
 
     operation_id = parse_id(params["operation_id"])
 
-    # Stations with several successors are reviewed through the Review provider.
+    # Inspections, and Stations with several successors, go through the Review provider.
     result =
-      if current.dispositions == [],
-        do: Runs.complete_operation(scope, run.id, operation_id, params),
-        else: Reviews.submit_review(scope, run.id, operation_id, params)
+      cond do
+        id = params["inspection_id"] ->
+          Reviews.submit_inspection(scope, run.id, parse_id(id), {:take_over, params})
+
+        current.dispositions == [] ->
+          Runs.complete_operation(scope, run.id, operation_id, params)
+
+        true ->
+          Reviews.submit_review(scope, run.id, operation_id, params)
+      end
 
     case result do
       {:ok, _station} ->
@@ -200,6 +226,9 @@ defmodule TaiichiWeb.RunLive.Show do
          socket
          |> put_flash(:error, "This Operation was completed elsewhere. Showing the latest.")
          |> load_run()}
+
+      {:error, :stale_inspection} ->
+        {:noreply, socket |> put_flash(:info, @stale_inspection) |> load_run()}
 
       {:error, reason} ->
         {:noreply,
@@ -220,6 +249,28 @@ defmodule TaiichiWeb.RunLive.Show do
     if parse_id(params["andon_id"]) == andon_id(socket.assigns.current),
       do: {:noreply, assign(socket, :note_form, to_form(params, as: :retry))},
       else: {:noreply, socket}
+  end
+
+  def handle_event("edit_artifact", %{"edit" => params}, socket),
+    do: {:noreply, keep_inspection_form(socket, :edit_form, params, :edit)}
+
+  def handle_event("edit_feedback", %{"feedback" => params}, socket),
+    do: {:noreply, keep_inspection_form(socket, :feedback_form, params, :feedback)}
+
+  def handle_event("approve", params, socket),
+    do: decide(socket, params["inspection-id"], :approve)
+
+  def handle_event("edit_and_approve", %{"edit" => %{"artifact" => artifact} = params}, socket)
+      when is_binary(artifact) do
+    socket
+    |> keep_inspection_form(:edit_form, params, :edit)
+    |> decide(params["inspection_id"], {:edit_and_approve, artifact})
+  end
+
+  def handle_event("request_changes", %{"feedback" => params}, socket) do
+    socket
+    |> keep_inspection_form(:feedback_form, params, :feedback)
+    |> decide(params["inspection_id"], {:request_changes, params["feedback"] || ""})
   end
 
   def handle_event("stop", params, socket) do
@@ -308,6 +359,34 @@ defmodule TaiichiWeb.RunLive.Show do
 
   def handle_info(:run_changed, socket), do: {:noreply, load_run(socket)}
 
+  @impl true
+  def handle_async(:diff, {:ok, diff}, socket), do: {:noreply, assign(socket, :diff, diff)}
+
+  def handle_async(:diff, {:exit, _reason}, socket),
+    do: {:noreply, assign(socket, :diff, {:error, {:git, "Reload the page to try again."}})}
+
+  defp decide(socket, inspection_id, decision) do
+    %{run: run, current_scope: scope} = socket.assigns
+
+    case Reviews.submit_inspection(scope, run.id, parse_id(inspection_id), decision) do
+      {:error, reason} when reason in [:stale_inspection, :not_active] ->
+        {:noreply, socket |> put_flash(:info, @stale_inspection) |> load_run()}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, error_message(reason))}
+
+      _decided ->
+        {:noreply, socket |> clear_flash() |> load_run()}
+    end
+  end
+
+  # Keeps what is typed, so that a live update does not render over it.
+  defp keep_inspection_form(socket, key, params, name) do
+    if parse_id(params["inspection_id"]) == inspection_id(socket.assigns.current),
+      do: assign(socket, key, to_form(params, as: name)),
+      else: socket
+  end
+
   defp retry(socket, andon_id, how, note) do
     case Runs.retry_agent(socket.assigns.run.id, parse_id(andon_id), how, note) do
       :ok ->
@@ -336,6 +415,9 @@ defmodule TaiichiWeb.RunLive.Show do
   defp andon_id(%{andon: %{id: id}}), do: id
   defp andon_id(_current), do: nil
 
+  defp inspection_id(%{inspection: %{id: id}}), do: id
+  defp inspection_id(_current), do: nil
+
   attr :form, :any, required: true
   attr :current, :map, required: true
   attr :class, :any, default: nil
@@ -350,6 +432,12 @@ defmodule TaiichiWeb.RunLive.Show do
       class={@class}
     >
       <input type="hidden" name={@form[:operation_id].name} value={@current.operation_id} />
+      <input
+        :if={@current.inspection}
+        type="hidden"
+        name={@form[:inspection_id].name}
+        value={@current.inspection.id}
+      />
       <fieldset :if={@current.dispositions != []} id="dispositions" class="mb-4">
         <legend class="mb-2 text-sm font-medium">Disposition</legend>
         <div class="flex flex-wrap gap-4">
@@ -577,6 +665,12 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message(:artifact_required), do: "Rework needs an Artifact saying why."
   defp error_message(:station_artifact_required), do: "This Station needs an Artifact."
   defp error_message(:agent_running), do: "The Agent is still working on this Operation."
+  defp error_message(:inspection_waiting), do: "This Operation now waits for an Inspection."
+  defp error_message(:feedback_required), do: "Say what to change."
+
+  defp error_message(:no_session),
+    do: "The Agent has no session to continue. Approve its work or take over."
+
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 
@@ -599,6 +693,8 @@ defmodule TaiichiWeb.RunLive.Show do
         do: socket.assigns.note_form,
         else: to_form(%{"note" => ""}, as: :retry)
 
+    shown = socket.assigns
+
     socket
     |> assign(
       run: run,
@@ -609,7 +705,31 @@ defmodule TaiichiWeb.RunLive.Show do
       rework_ids: Runs.rework_operation_ids(run)
     )
     |> stream(:operations, run.operations, reset: true)
+    |> load_inspection(shown, current)
     |> follow_activity()
+  end
+
+  # Prepares the page for an Inspection it does not show yet. The diff is computed
+  # once for each: no Agent works while one waits.
+  defp load_inspection(socket, %{current: %{inspection: %{id: id}}}, %{inspection: %{id: id}}),
+    do: socket
+
+  defp load_inspection(socket, _shown, %{inspection: nil}), do: assign(socket, :diff, nil)
+
+  defp load_inspection(socket, _shown, %{inspection: inspection}) do
+    run = socket.assigns.run
+
+    socket
+    |> assign(
+      diff: nil,
+      edit_form: to_form(%{"artifact" => inspection.draft}, as: :edit),
+      feedback_form: to_form(%{"feedback" => ""}, as: :feedback)
+    )
+    |> start_async(:diff, fn ->
+      # Closing the page must not end this before its temporary files are removed.
+      Process.flag(:trap_exit, true)
+      Runs.diff(run)
+    end)
   end
 
   # Moves on to the latest Operation that had an Agent, unless the person chose

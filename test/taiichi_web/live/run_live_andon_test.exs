@@ -76,6 +76,17 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     end
   end
 
+  test "a retry shows in every tab", context do
+    %{conn: conn, run: run, view: view} = context
+    stop_with_session(context)
+    {:ok, other, _html} = live(conn, ~p"/runs/#{run}")
+
+    click(view, "#retry-fresh")
+
+    assert has_element?(other, "#agent-running")
+    refute has_element?(other, "#andon")
+  end
+
   test "retries with a note", context do
     %{view: view} = context
     stop_with_session(context)

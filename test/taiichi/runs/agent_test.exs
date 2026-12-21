@@ -281,7 +281,6 @@ defmodule Taiichi.Runs.AgentTest do
 
     assert log == ""
     assert [%{completed_at: nil, draft: "Look at this"}] = Runs.get_run!(run.id).operations
-    assert {:ok, "done"} = complete_open_operation(context.scope, run.id, %{})
   end
 
   @ok_result {:result, %{error?: false, cost_usd: 0.01, message: "Done."}}

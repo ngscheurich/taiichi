@@ -186,6 +186,8 @@ defmodule Taiichi.Runs.Server do
     with %Andon{id: ^andon_id} = andon <- open_andon(data),
          {:ok, session} <- session_to_retry(data, how),
          {:ok, _} <- persist_retry(data, andon, how, note) do
+      # Whoever loads the Run now first waits for the Agent to have started.
+      Runs.broadcast(data.run_id, :run_changed)
       feedback = last_feedback(data)
       message = session && {session, AgentInput.resume(data.definition, station, feedback, note)}
       {:keep_state, start_agent(data, station, name, message), [{:reply, from, :ok}]}
