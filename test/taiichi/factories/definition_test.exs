@@ -574,6 +574,19 @@ defmodule Taiichi.Factories.DefinitionTest do
       assert error =~ "several successors"
     end
 
+    test "rejects an Agent on a Final Station, where it would never work" do
+      yaml =
+        String.replace(
+          @phase_2_goal,
+          "description: The change is finished\n",
+          "description: The change is finished\n      agent: builder\n"
+        )
+
+      assert {:error, [error]} = Definition.parse(yaml)
+      assert error =~ "routing.stations.done.agent: "
+      assert error =~ "next"
+    end
+
     test "inspection is required or absent, and only alongside an agent" do
       yaml = """
       routing:
@@ -589,6 +602,8 @@ defmodule Taiichi.Factories.DefinitionTest do
           c:
             agent: worker
             inspection: required
+            next: d
+          d:
       agents:
         worker:
       """

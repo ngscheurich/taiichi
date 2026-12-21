@@ -15,7 +15,7 @@ defmodule Taiichi.Factories.Definition do
   the default), `agent` and `inspection`; any other key is an error, except a
   legacy `rework` list, which is ignored so Factory Versions saved with one
   still parse. `agent` must name a defined Agent and is refused on a Station
-  with several successors. `inspection: required` is valid only alongside
+  with several successors and on a Final Station. `inspection: required` is valid only alongside
   `agent`.
 
   An Agent holds `description`, `prompt`, `model` and `tools`. `tools` lists
@@ -220,6 +220,8 @@ defmodule Taiichi.Factories.Definition do
               {is_nil(station["agent"]) or is_binary(station["agent"]), "agent: must be text"},
               {is_nil(station["agent"]) or not is_map(station["next"]),
                "agent: a Station with several successors cannot name an Agent"},
+              {is_nil(station["agent"]) or not is_nil(station["next"]),
+               "agent: a Station without next completes the Run, so no Agent would work there"},
               {station["inspection"] in [nil, "required"], "inspection: must be required"},
               {is_nil(station["inspection"]) or not is_nil(station["agent"]),
                "inspection: requires an agent"}

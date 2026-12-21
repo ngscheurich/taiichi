@@ -317,7 +317,7 @@ defmodule Taiichi.Runs do
   in the Run's worktree is committed first; when git cannot, returns
   `{:error, {:git, output}}` and the Operation stays open. So it does with
   `{:error, {:off_branch, branch, commit}}` when the worktree is not on the Run's branch. Returns `{:ok, next_station}`;
-  reaching a Final Station completes the Run, removes its worktree and stops its process. Returns
+  reaching a Final Station, or completing one that is also `start`, completes the Run, removes its worktree and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """
   def complete_operation(%Scope{user: user}, run_id, operation_id, params) do

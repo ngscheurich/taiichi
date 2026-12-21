@@ -790,10 +790,11 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp finish_completion(data, station, %{next: next} = completion) do
-    final? = Definition.final?(data.definition, next)
+    final? = is_nil(next) or Definition.final?(data.definition, next)
+    next = next || station
 
     case persist_completion(data, completion, final?) do
-      {:ok, %{next_operation: operation}} ->
+      {:ok, changes} ->
         if final?, do: remove_worktree(data)
         Runs.broadcast(data.run_id, :run_changed)
 
@@ -808,7 +809,14 @@ defmodule Taiichi.Runs.Server do
         else
           Runs.notify_arrival(data.run_id, data.definition, next)
           visited = MapSet.put(data.visited, next)
-          data = %{data | operation_id: operation.id, visited: visited, completion: nil}
+
+          data = %{
+            data
+            | operation_id: changes.next_operation.id,
+              visited: visited,
+              completion: nil
+          }
+
           {:next_state, next, data, replies ++ [@start_agent]}
         end
 
@@ -875,8 +883,10 @@ defmodule Taiichi.Runs.Server do
   # Disposition, or any exit from a Station whose Artifact is required, also
   # needs an Artifact.
   defp next_station(data, station, params) do
+    # A Final Station has an open Operation only as the first of its Run.
     result =
       case data.definition.stations[station].next do
+        nil -> {:ok, nil, nil}
         next when is_binary(next) -> {:ok, next, nil}
         next -> pick_disposition(data, station, next, params)
       end
@@ -938,10 +948,11 @@ defmodule Taiichi.Runs.Server do
     )
     |> insert_artifact(data.operation_id, completion.params["artifact"])
     |> decide_inspection(completion.inspected)
-    |> Multi.insert(
-      :next_operation,
-      struct!(%Operation{run_id: data.run_id, station: next}, if(final?, do: completed, else: []))
-    )
+    |> then(fn multi ->
+      operation = %Operation{run_id: data.run_id, station: next}
+      operation = if final?, do: struct!(operation, completed), else: operation
+      if next, do: Multi.insert(multi, :next_operation, operation), else: multi
+    end)
     |> then(fn multi ->
       if final? do
         Multi.update_all(multi, :run, from(r in Run, where: r.id == ^data.run_id),

@@ -53,7 +53,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 - A definition gains a top-level `agents` section beside `routing`. Each **Agent** accepts `description`, `prompt`, `model` and `tools`; any other key is an error.
 - A **Station** gains `agent`, which must name a defined **Agent**. A **Station** without one is performed by a person.
-- `agent` on a **Station** with several successors is an error. **Agents** choosing a **Disposition** is deferred to [#11](https://github.com/ngscheurich/taiichi/issues/11).
+- `agent` on a **Station** without a successor is an error, because reaching a **Final Station** completes the **Run**. So is `agent` on one with several successors. **Agents** choosing a **Disposition** is deferred to [#11](https://github.com/ngscheurich/taiichi/issues/11).
 - A **Station** gains `inspection: required`, valid only alongside `agent`. It is independent of `artifact`, so an **Inspection** may cover only a diff.
 - `model` passes through to the Inference provider.
 - `tools` holds abstract names that Taiichi maps for each provider: `read_repo` (`Read`, `Glob`, `Grep`), `write_repo` (`Edit`, `Write`) and `shell` (`Bash`). Provider-native rules such as `Bash(mix test *)` are allowed as an escape hatch. `run_tests` waits until a **Project** knows its test command.

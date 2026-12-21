@@ -50,6 +50,20 @@ defmodule Taiichi.RunsTest do
     assert [%Operation{station: "plan", completed_at: nil}] = run.operations
   end
 
+  test "a Run of a Factory with one Station completes with its Operation", context do
+    %{project: project, scope: scope} = context
+    definition = "routing:\n  start: only\n  stations:\n    only: {artifact: required}\n"
+    {:ok, factory} = Factories.create_factory(%{name: "One", definition: definition})
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+
+    assert complete_open_operation(scope, run.id, %{}) == {:error, :station_artifact_required}
+    assert complete_open_operation(scope, run.id, %{"artifact" => "Did it"}) == {:ok, "only"}
+
+    assert %{status: :completed, operations: [operation]} = Runs.get_run!(run.id)
+    assert %{completed_at: %DateTime{}, artifact: %{body: "Did it"}} = operation
+    assert Runs.whereis(run.id) == nil
+  end
+
   test "a completed Operation accepts neither a draft nor a token", %{
     factory: factory,
     project: project,
