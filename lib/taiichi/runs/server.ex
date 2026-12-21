@@ -186,7 +186,8 @@ defmodule Taiichi.Runs.Server do
     with %Andon{id: ^andon_id} = andon <- open_andon(data),
          {:ok, session} <- session_to_retry(data, how),
          {:ok, _} <- persist_retry(data, andon, how, note) do
-      message = session && {session, AgentInput.resume(data.definition, station, note)}
+      feedback = last_feedback(data)
+      message = session && {session, AgentInput.resume(data.definition, station, feedback, note)}
       {:keep_state, start_agent(data, station, name, message), [{:reply, from, :ok}]}
     else
       {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
@@ -346,13 +347,27 @@ defmodule Taiichi.Runs.Server do
   defp resume_interrupted(data, station, name, operation) do
     case store_on_operation(data, resume_count: operation.resume_count + 1) do
       {:ok, _} ->
-        message = AgentInput.resume_interrupted(data.definition, station, last_note(data))
+        feedback = last_feedback(data)
+        note = last_note(data)
+        message = AgentInput.resume_interrupted(data.definition, station, feedback, note)
         start_agent(data, station, name, {operation.session_id, message})
 
       {:error, _reason} ->
         raise_andon(data, station, :interrupted)
         data
     end
+  end
+
+  # What the person who last requested changes wrote. An Agent that has not finished
+  # since may not have read it.
+  defp last_feedback(data) do
+    Repo.one(
+      from i in Inspection,
+        where: i.operation_id == ^data.operation_id and i.outcome == :changes_requested,
+        order_by: [desc: i.id],
+        limit: 1,
+        select: i.feedback
+    )
   end
 
   defp last_note(data) do

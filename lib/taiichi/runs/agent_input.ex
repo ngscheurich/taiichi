@@ -7,7 +7,8 @@ defmodule Taiichi.Runs.AgentInput do
 
   @doc """
   The input for the Agent named by `station`, working on `task`. `operations`
-  are the Run's so far, oldest first, with Operator and Artifact preloaded.
+  are the Run's so far, oldest first, with Operator, Artifact and Inspections
+  preloaded. The last is the open one: its Inspections are new to this session.
   `rules` are the repository's, from `Taiichi.Runs.RepositoryRules.read/1`.
   """
   def build(%Definition{} = definition, station, %Task{} = task, operations, rules) do
@@ -22,7 +23,7 @@ defmodule Taiichi.Runs.AgentInput do
       section("Your Artifact", artifact_instructions(definition, station)),
       repository_rules(rules),
       "# Task\n\n# #{task.title}\n\n#{task.description}"
-      | artifacts(operations)
+      | artifacts(operations) ++ requested_changes(List.last(operations))
     ]
     |> List.flatten()
     |> Enum.reject(&is_nil/1)
@@ -46,12 +47,14 @@ defmodule Taiichi.Runs.AgentInput do
 
   @doc """
   The message that resumes the session of an Agent after an Andon, with the
-  person's `note`, which may be nil.
+  person's `note`. `feedback` is from the last Inspection of this Operation, whose
+  message the Agent may never have read. Either may be nil.
   """
-  def resume(%Definition{} = definition, station, note) do
+  def resume(%Definition{} = definition, station, feedback, note) do
     [
       "You stopped before your work at the Station `#{station}` was complete. " <>
         "Continue where you left off.",
+      last_feedback(feedback),
       section("A note from a person", note),
       section("Your Artifact", artifact_instructions(definition, station))
     ]
@@ -61,14 +64,15 @@ defmodule Taiichi.Runs.AgentInput do
 
   @doc """
   The message that resumes the session of an Agent that a restart of Taiichi
-  interrupted. `note` is the person's note from the last retry, or nil: the restart
-  may have come before the Agent read it.
+  interrupted. `feedback` is from the last Inspection and `note` from the last retry,
+  or nil: the restart may have come before the Agent read them.
   """
-  def resume_interrupted(%Definition{} = definition, station, note) do
+  def resume_interrupted(%Definition{} = definition, station, feedback, note) do
     [
       "Taiichi restarted and interrupted your work at the Station `#{station}`. " <>
         "Your worktree is as you left it, but a command that was running was cut off. " <>
         "Check its state, then continue where you left off.",
+      last_feedback(feedback),
       section("The last note from a person, which you may have seen", note),
       section("Your Artifact", artifact_instructions(definition, station))
     ]
@@ -99,6 +103,23 @@ defmodule Taiichi.Runs.AgentInput do
         body
       )
     end
+  end
+
+  # Only a fresh retry finds any: an earlier session did this work.
+  defp requested_changes(operation) do
+    for {%{outcome: :changes_requested} = inspection, n} <- Enum.with_index(operation.inspections, 1) do
+      [
+        section("Draft #{n} of your Artifact, by an earlier session", inspection.draft),
+        section("What a person wants changed after draft #{n}", inspection.feedback)
+      ]
+    end
+  end
+
+  defp last_feedback(feedback) do
+    section(
+      "The last changes a person requested after inspecting your work, which you may have seen",
+      feedback
+    )
   end
 
   defp section(_title, nil), do: nil

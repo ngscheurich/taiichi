@@ -281,4 +281,68 @@ defmodule Taiichi.Runs.InspectionTest do
     assert inspection(run) == second
     refute_received {:agent_started, _, _}
   end
+
+  # An Agent resumed with "Mind the tests", after its first draft, "Plan one".
+  defp request_changes(context) do
+    waiting = finish(context, "Plan one")
+    :ok = decide(context, waiting, {:request_changes, "Mind the tests"})
+    assert_receive {:agent_started, agent, request}
+    %{context | agent: agent, request: request}
+  end
+
+  test "an Andon after requested changes keeps the feedback, and leads back to an Inspection",
+       context do
+    %{run: run} = context
+    %{agent: agent} = request_changes(context)
+    FakeInference.finish(agent, {:shutdown, :boom})
+
+    assert %{andon: %{id: andon_id}, inspection: nil} = current(run)
+    assert Runs.retry_agent(run.id, andon_id, :resume, "Try again") == :ok
+
+    assert_receive {:agent_started, agent, %{resume: "session-1"} = request}
+    assert request.input =~ "Mind the tests"
+    assert request.input =~ "Try again"
+
+    waiting = finish(%{context | agent: agent, request: request}, "Plan two")
+    assert %{draft: "Plan two"} = waiting
+    assert decide(context, waiting, :approve) == {:ok, "review"}
+  end
+
+  test "a fresh retry gets the drafts and the feedback its new session cannot know", context do
+    %{run: run} = context
+    %{agent: agent} = request_changes(context)
+    FakeInference.finish(agent, {:shutdown, :session_not_found})
+    :ok = Runs.retry_agent(run.id, current(run).andon.id, :fresh)
+
+    assert_receive {:agent_started, agent, %{resume: nil} = request}
+    assert request.input =~ "Fix the login"
+    assert request.input =~ "Plan one"
+    assert request.input =~ "Mind the tests"
+
+    # What the earlier session submitted does not pass for this one's.
+    FakeInference.succeed(agent)
+    assert current(run).andon.cause =~ "without submitting"
+  end
+
+  test "an Agent interrupted after requested changes is told the feedback again", context do
+    %{run: run} = context
+    request_changes(context)
+
+    restart()
+
+    assert_receive {:agent_started, _agent, %{resume: "session-1", input: input}}
+    assert input =~ "interrupted"
+    assert input =~ "Mind the tests"
+    assert %{inspection: nil, andon: nil} = current(run)
+  end
+
+  test "scrapping while an Inspection waits ends it", context do
+    %{run: run} = context
+    waiting = finish(context)
+
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+
+    assert inspection(run) == nil
+    assert decide(context, waiting, :approve) == {:error, :not_active}
+  end
 end
