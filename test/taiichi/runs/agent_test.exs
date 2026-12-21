@@ -76,6 +76,20 @@ defmodule Taiichi.Runs.AgentTest do
     refute request.input =~ "requires an Artifact"
   end
 
+  test "the input says what the Agent's tools allow, in its provider's words", context do
+    start_run(context)
+    assert_receive {:agent_started, agent, request}
+
+    assert request.input =~
+             "# Your tools\n\nThe fake Agent may use: read_repo, Bash(mix test *)."
+
+    submit(request, "The plan")
+    FakeInference.succeed(agent)
+
+    assert_receive {:agent_started, _agent, request}
+    assert request.input =~ "# Your tools\n\nThe fake Agent may use: nothing."
+  end
+
   test "the input has the repository's rules, as they are when the Agent starts", context do
     commit_to_repo(context, fn repo ->
       File.write!(Path.join(repo, "AGENTS.md"), "Use tabs.")

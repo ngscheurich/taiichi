@@ -50,6 +50,28 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
         do: refute(tool in ClaudeCode.tool_rules([tool]))
   end
 
+  test "tells an Agent the rules that claude is given, and how to keep to them" do
+    text = ClaudeCode.describe_tools(["read_repo", "Bash(mix test *)", "Bash(git log *)"])
+
+    for rule <- ["Read", "Glob", "Grep", "Bash(mix test *)", "Bash(git log *)"],
+        do: assert(text =~ "- `#{rule}`\n")
+
+    refute text =~ "read_repo"
+    assert text =~ "denied"
+    assert text =~ "one command in each call"
+  end
+
+  test "tells an Agent about commands only when rules narrow them" do
+    for tools <- [["read_repo"], ["shell"], ["shell", "Bash(mix test *)"]],
+        do: refute(ClaudeCode.describe_tools(tools) =~ "one command")
+  end
+
+  test "tells an Agent without tools that it has none" do
+    text = ClaudeCode.describe_tools([])
+    assert text =~ "no tools besides `submit_artifact`"
+    refute text =~ "permission rules"
+  end
+
   test "hands claude the input in the worktree and reports the session and result", context do
     stub_claude(context.tmp_dir, """
     cat > stdin

@@ -61,6 +61,12 @@ defmodule Taiichi.Inference.Provider do
   @callback clean_up() :: :ok
 
   @doc """
+  Tells an Agent, in Markdown, what its `tools` allow it to do, how to keep to that,
+  and what happens when it does not.
+  """
+  @callback describe_tools(tools :: [String.t()]) :: String.t()
+
+  @doc """
   Says for a person what the provider's own failure means: the `reason` in an
   exit with `{:shutdown, reason}` or in `{:error, reason}` from `start_link/1`.
   """

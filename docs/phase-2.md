@@ -73,10 +73,10 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 ## Agents at work
 
 - When a **Run** arrives at an agent **Station**, the **Agent** starts automatically. There is no limit on concurrent **Agents**.
-- An **Agent**'s input is its `description` and `prompt`, the **Station**'s `description`, the repository's rules (`AGENTS.md` and `CLAUDE.md` at the root of the worktree, read when the **Agent** starts), the **Task**'s Markdown, and every earlier **Artifact** in the **Run**, including one explaining a **Rework**. An `@path` anywhere in it stays as written: Claude Code would otherwise put that file's contents there, and give an **Agent** `AGENTS.md` twice when `CLAUDE.md` imports it. A file that the rules import is therefore only named, for the **Agent** to read.
+- An **Agent**'s input is its `description` and `prompt`, the **Station**'s `description`, what its `tools` allow in the Inference provider's own terms, the repository's rules (`AGENTS.md` and `CLAUDE.md` at the root of the worktree, read when the **Agent** starts), the **Task**'s Markdown, and every earlier **Artifact** in the **Run**, including one explaining a **Rework**. An `@path` anywhere in it stays as written: Claude Code would otherwise put that file's contents there, and give an **Agent** `AGENTS.md` twice when `CLAUDE.md` imports it. A file that the rules import is therefore only named, for the **Agent** to read.
 - An **Agent** produces an **Artifact** explicitly, by calling a `submit_artifact` tool on Taiichi's MCP endpoint. Calling it again replaces the draft until the **Operation** completes. Its final message is not an **Artifact**.
 - An **Operation** returned to through **Rework** starts a fresh session.
-- Tool calls outside `tools` are denied, not prompted. Denials show in the **Operation**'s activity and do not stop the **Agent**.
+- Tool calls outside `tools` are denied, not prompted. The input says so, and that a denial leaves the rest allowed. Denials show in the **Operation**'s activity and do not stop the **Agent**.
 - An **Operation** performed by an **Agent** records the **Agent**'s name as **Operator**; its Factory Version identifies it exactly. A **Run** records the user who started it, so every **Agent** action traces back to a person.
 
 ## Inspection

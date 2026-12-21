@@ -67,6 +67,47 @@ defmodule Taiichi.Inference.ClaudeCode do
   @impl Taiichi.Inference.Provider
   def left_running(worktree_path), do: find_processes([mark(worktree_path)])
 
+  # An Agent that is only refused tends to give up on what it may do.
+  @impl Taiichi.Inference.Provider
+  def describe_tools([]) do
+    "You have no tools besides `submit_artifact`, so work from this text alone."
+  end
+
+  def describe_tools(tools) do
+    rules = tool_rules(tools)
+
+    """
+    Besides `submit_artifact`, you may use the tools that these permission rules allow:
+
+    #{Enum.map_join(rules, "\n", &"- `#{&1}`")}
+
+    Any other call is denied at once. Nobody is asked, so do not wait for an approval. \
+    A denial is only about that one call: the rules still hold after it, so go on with \
+    what they allow. If your work needs something that they do not allow, do the rest \
+    and say what is missing.\
+    """ <> describe_commands(rules)
+  end
+
+  # `claude` checks each part of a command, so one part that no rule covers has all of
+  # it denied.
+  defp describe_commands(rules) do
+    commands = Enum.filter(rules, &String.starts_with?(&1, "Bash("))
+
+    if commands == [] or "Bash" in rules do
+      ""
+    else
+      """
+
+
+      The rule `#{hd(commands)}` allows the commands that match what is in the \
+      parentheses, where `*` stands for anything. Run one command in each call, just as \
+      a rule has it: no `&&`, `;`, pipe, redirection or heredoc, and no `cd`, as you are \
+      already in your worktree. An allowed command is denied too when it is joined to \
+      one that is not allowed.\
+      """
+    end
+  end
+
   @impl Taiichi.Inference.Provider
   def describe_failure({:not_found, name}), do: "The program `#{name}` was not found."
   def describe_failure({:not_started, reason}), do: "claude did not start: #{inspect(reason)}"

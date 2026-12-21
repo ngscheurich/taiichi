@@ -9,9 +9,10 @@ defmodule Taiichi.Runs.AgentInput do
   The input for the Agent named by `station`, working on `task`. `operations`
   are the Run's so far, oldest first, with Operator, Artifact and Inspections
   preloaded. The last is the open one: its Inspections are new to this session.
-  `rules` are the repository's, from `Taiichi.Runs.RepositoryRules.read/1`.
+  `rules` are the repository's, from `Taiichi.Runs.RepositoryRules.read/1`, and `tools`
+  is what the Agent's tools allow, from its Inference provider.
   """
-  def build(%Definition{} = definition, station, %Task{} = task, operations, rules) do
+  def build(%Definition{} = definition, station, %Task{} = task, operations, rules, tools) do
     %{agent: name, description: station_description} = definition.stations[station]
     agent = definition.agents[name]
 
@@ -21,6 +22,7 @@ defmodule Taiichi.Runs.AgentInput do
       section("Instructions", agent.prompt),
       section("This Station", station_description),
       section("Your Artifact", artifact_instructions(definition, station)),
+      section("Your tools", tools),
       repository_rules(rules),
       "# Task\n\n# #{task.title}\n\n#{task.description}"
       | artifacts(operations) ++ requested_changes(List.last(operations))

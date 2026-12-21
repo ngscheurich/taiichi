@@ -441,7 +441,7 @@ defmodule Taiichi.Runs.Server do
   # Andon: a crash here would restart the Run's process into the same failure.
   defp start_agent(data, station, name, resume \\ nil) do
     with {:ok, provider} <- Inference.fetch_provider(),
-         {:ok, request} <- build_request(data, station, name, resume) do
+         {:ok, request} <- build_request(data, station, name, provider, resume) do
       # A function, so that a crash report of this state does not show the token.
       redact = &String.replace(&1, request.mcp_token, "[MCP token]")
 
@@ -566,13 +566,14 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  defp build_request(%{worktree_path: nil}, _station, _name, _resume),
+  defp build_request(%{worktree_path: nil}, _station, _name, _provider, _resume),
     do: {:error, :no_worktree}
 
-  defp build_request(data, station, name, resume) do
+  defp build_request(data, station, name, provider, resume) do
     agent = data.definition.agents[name]
 
-    with {:ok, session_id, input} <- build_input(data, station, resume),
+    with {:ok, session_id, input} <-
+           build_input(data, station, provider.describe_tools(agent.tools), resume),
          {:ok, token} <- Runs.issue_operation_token(data.operation_id) do
       {:ok,
        %Inference.Request{
@@ -587,14 +588,16 @@ defmodule Taiichi.Runs.Server do
   end
 
   # A resumed session already has everything but the message.
-  defp build_input(_data, _station, {session_id, message}), do: {:ok, session_id, message}
+  defp build_input(_data, _station, _tools, {session_id, message}),
+    do: {:ok, session_id, message}
 
-  defp build_input(data, station, nil) do
+  defp build_input(data, station, tools, nil) do
     operations = Runs.get_run!(data.run_id).operations
     rules = RepositoryRules.read(data.worktree_path)
 
     with {:ok, task} <- get_task(data),
-         do: {:ok, nil, AgentInput.build(data.definition, station, task, operations, rules)}
+         do:
+           {:ok, nil, AgentInput.build(data.definition, station, task, operations, rules, tools)}
   end
 
   defp get_task(data) do

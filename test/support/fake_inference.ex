@@ -67,6 +67,10 @@ defmodule Taiichi.FakeInference do
   def clean_up, do: :ok
 
   @impl Taiichi.Inference.Provider
+  def describe_tools([]), do: "The fake Agent may use: nothing."
+  def describe_tools(tools), do: "The fake Agent may use: #{Enum.join(tools, ", ")}."
+
+  @impl Taiichi.Inference.Provider
   def describe_failure(reason), do: "The fake Agent failed: #{inspect(reason)}"
 
   @impl GenServer
