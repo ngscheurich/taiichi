@@ -91,9 +91,28 @@ defmodule Taiichi.Runs do
 
   defp start_process(run_id) do
     case DynamicSupervisor.start_child(Taiichi.Runs.Supervisor, {Server, run_id}) do
-      {:ok, pid} -> {:ok, pid}
-      {:error, {:already_started, pid}} -> {:ok, pid}
-      {:error, reason} -> {:error, reason}
+      {:ok, pid} ->
+        {:ok, pid}
+
+      {:error, {:already_started, pid}} ->
+        if await_orphan(pid), do: start_process(run_id), else: {:ok, pid}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # A Run's process traps exits, so it can briefly outlive a killed supervisor.
+  # Waits for such a process to end and returns true; false for a live one.
+  defp await_orphan(pid) do
+    if Process.info(pid, :parent) == {:parent, Process.whereis(Taiichi.Runs.Supervisor)} do
+      false
+    else
+      ref = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> true
+      end
     end
   end
 
@@ -141,8 +160,8 @@ defmodule Taiichi.Runs do
   end
 
   @doc """
-  Scraps an active Run. Its process persists the new status, removes the
-  worktree (discarding uncommitted changes, keeping the branch), replies, then
+  Scraps an active Run. Its process persists the new status, stops a running
+  Agent, removes the worktree (discarding uncommitted changes, keeping the branch), replies, then
   stops. Returns `{:error, :not_active}` when the Run has no process.
   """
   def scrap_run(run_id), do: call(run_id, :scrap)
@@ -156,7 +175,8 @@ defmodule Taiichi.Runs do
   @doc """
   Completes the Run's open Operation, `operation_id`, as the scope's user through the
   Run's process, which persists the transition before replying. Returns
-  `{:error, :stale_operation}` when `operation_id` is no longer the open Operation.
+  `{:error, :stale_operation}` when `operation_id` is no longer the open Operation, and
+  `{:error, :agent_running}` while an Agent works on it.
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"disposition"`, which a Station with several successors requires
   (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also

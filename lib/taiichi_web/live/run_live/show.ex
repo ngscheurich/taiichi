@@ -2,6 +2,7 @@ defmodule TaiichiWeb.RunLive.Show do
   use TaiichiWeb, :live_view
 
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
+  alias Taiichi.Runs.Operation
 
   @impl true
   def render(assigns) do
@@ -128,7 +129,7 @@ defmodule TaiichiWeb.RunLive.Show do
               </span>
               <span class="text-xs opacity-60">
                 <%= if operation.completed_at do %>
-                  <span class="operation-operator">{operation.operator && operation.operator.email}</span>
+                  <span class="operation-operator">{Operation.operator_name(operation)}</span>
                   · {Calendar.strftime(operation.completed_at, "%Y-%m-%d %H:%M UTC")}
                 <% else %>
                   open
@@ -245,6 +246,7 @@ defmodule TaiichiWeb.RunLive.Show do
   defp error_message(:unknown_disposition), do: "Pick one of this Station's Dispositions."
   defp error_message(:artifact_required), do: "Rework needs an Artifact saying why."
   defp error_message(:station_artifact_required), do: "This Station needs an Artifact."
+  defp error_message(:agent_running), do: "The Agent is still working on this Operation."
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
   defp error_message(_reason), do: "Could not complete the Operation. Try again."
 

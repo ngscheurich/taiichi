@@ -136,7 +136,12 @@ defmodule Taiichi.Runs.WorktreeTest do
 
   test "a Factory with Agents needs a repo_dir", %{scope: scope, project: project} do
     {:ok, factory} = Factories.create_factory(%{name: "Agents", definition: @with_agent})
-    assert {:ok, _run} = Runs.start_run(scope, project, "a.md", factory)
+
+    # The Task's file does not exist, so its Agent logs that it cannot start.
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:ok, run} = Runs.start_run(scope, project, "a.md", factory)
+      {:ok, "plan"} = Runs.current_station(run.id)
+    end)
 
     {:ok, project} = Projects.update_project(project, %{repo_dir: nil})
     assert Runs.start_run(scope, project, "b.md", factory) == {:error, :repo_dir_required}

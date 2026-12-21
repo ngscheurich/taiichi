@@ -1,0 +1,44 @@
+defmodule Taiichi.Inference.Provider do
+  @moduledoc """
+  Behaviour for the Inference dimension: running an Agent.
+
+  `start_link/1` starts a process that stands for the running Agent, linked to
+  its caller (the Run's process, which traps exits). That process sends the
+  caller `{:inference, pid, event}` messages, where `pid` is itself.
+
+  It ends when the Agent does, and its exit reason says how: `:normal` when the
+  Agent finished by itself, anything else when it did not. Use
+  `{:shutdown, reason}` for a failure that needs no crash report. A Run accepts
+  `:normal` only after a `:result` event without an error.
+
+  When the caller dies, so must the Agent and everything it started.
+  """
+
+  alias Taiichi.Inference.Request
+
+  @typedoc """
+  - `:session`: the session's id, as soon as it is known, so that a later
+    `Request` can resume it.
+  - `:activity`: something the Agent did, for people to follow.
+  - `:result`: the end of the Agent's work. `cost_usd` covers the whole
+    session, or is nil when unknown.
+  """
+  @type event ::
+          {:session, session_id :: String.t()}
+          | {:activity, activity()}
+          | {:result, %{error?: boolean(), cost_usd: float() | nil, message: String.t() | nil}}
+
+  @type activity ::
+          {:message, text :: String.t()}
+          | {:tool_call, %{id: String.t(), name: String.t(), input: map()}}
+          | {:tool_result, %{id: String.t(), content: String.t(), error?: boolean()}}
+          | {:denied, %{id: String.t(), name: String.t(), message: String.t()}}
+
+  @callback start_link(Request.t()) :: {:ok, pid()} | {:error, term()}
+
+  @doc """
+  Stops the Agent, returning once nothing it started is left running. The
+  process then ends, whatever its reason; the caller knows it asked.
+  """
+  @callback stop(pid()) :: :ok
+end

@@ -1,0 +1,41 @@
+defmodule Taiichi.Runs.AgentInput do
+  @moduledoc "Writes the Markdown an Agent receives when it starts an Operation."
+
+  alias Taiichi.Factories.Definition
+  alias Taiichi.Runs.Operation
+  alias Taiichi.Tasks.Task
+
+  @doc """
+  The input for the Agent named by `station`, working on `task`. `operations`
+  are the Run's so far, oldest first, with Operator and Artifact preloaded.
+  """
+  def build(%Definition{} = definition, station, %Task{} = task, operations) do
+    %{agent: name, description: station_description} = definition.stations[station]
+    agent = definition.agents[name]
+
+    [
+      "You are the Agent `#{name}`, working at the Station `#{station}`.",
+      agent.description,
+      section("Instructions", agent.prompt),
+      section("This Station", station_description),
+      "# Task\n\n# #{task.title}\n\n#{task.description}"
+      | artifacts(operations)
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
+  end
+
+  defp artifacts(operations) do
+    for %{artifact: %{body: body}} = operation <- operations do
+      disposition = if operation.disposition, do: ", Disposition `#{operation.disposition}`"
+
+      section(
+        "Artifact from `#{operation.station}`, by #{Operation.operator_name(operation)}#{disposition}",
+        body
+      )
+    end
+  end
+
+  defp section(_title, nil), do: nil
+  defp section(title, body), do: "# #{title}\n\n#{body}"
+end

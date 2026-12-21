@@ -350,5 +350,31 @@ defmodule TaiichiWeb.RunLiveTest do
       assert has_element?(view, "#run-station", "build")
       refute has_element?(view, "#run-worktree")
     end
+
+    test "refuses completion while the Agent runs, then names it as Operator", %{
+      conn: conn,
+      project: project,
+      mixed: mixed,
+      scope: scope,
+      tmp_dir: dir
+    } do
+      Taiichi.FakeInference.observe()
+
+      {:ok, project} =
+        Projects.update_project(project, %{repo_dir: Taiichi.DataCase.git_repo_fixture(dir)})
+
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", mixed)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      view |> form("#complete-operation-form") |> render_submit()
+      assert_receive {:agent_started, agent, _request}
+
+      view |> form("#complete-operation-form") |> render_submit()
+      assert has_element?(view, "#flash-error", "Agent is still working")
+
+      Taiichi.FakeInference.succeed(agent)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      [_check, build, _done] = Runs.get_run!(run.id).operations
+      assert has_element?(view, "#operations-#{build.id} .operation-operator", "builder")
+    end
   end
 end

@@ -125,10 +125,14 @@ defmodule Taiichi.Runs.RebuildTest do
 
     supervisor = Process.whereis(Taiichi.Runs.Supervisor)
     ref = Process.monitor(supervisor)
-    Process.exit(supervisor, :kill)
-    assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}
 
-    await_rebuild()
+    # The Run's process logs that its supervisor was killed.
+    ExUnit.CaptureLog.capture_log(fn ->
+      Process.exit(supervisor, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}
+
+      await_rebuild()
+    end)
 
     assert Runs.current_station(run.id) == {:ok, "plan"}
   end

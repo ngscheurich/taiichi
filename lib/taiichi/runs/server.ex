@@ -7,8 +7,17 @@ defmodule Taiichi.Runs.Server do
   to a new Operation is a state change. It loads everything from the database in
   `init/1`, so a restart (or a rebuild) needs only the Run id. Every
   transition must be persisted before it is acknowledged.
+
+  Arriving at an agent Station starts its Agent through the Inference provider,
+  as a linked process. The Agent's clean exit completes the Operation with its
+  draft, unless the Station asks for an Inspection. Any other end leaves the
+  Operation open for a person. A Run's process that restarts does not start an
+  Agent for an Operation that already had one.
   """
   @behaviour :gen_statem
+
+  # Queued on every arrival at a Station, ahead of any other event.
+  @start_agent {:next_event, :internal, :start_agent}
 
   import Ecto.Query
 
@@ -16,8 +25,8 @@ defmodule Taiichi.Runs.Server do
 
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
-  alias Taiichi.{Repo, Runs}
-  alias Taiichi.Runs.{Artifact, Run, Operation, Worktree}
+  alias Taiichi.{Inference, Projects, Repo, Runs, Tasks}
+  alias Taiichi.Runs.{AgentInput, Artifact, Run, Operation, Worktree}
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -32,6 +41,7 @@ defmodule Taiichi.Runs.Server do
 
   @impl true
   def init(run_id) do
+    Process.flag(:trap_exit, true)
     run = Repo.get!(Run, run_id) |> Repo.preload(:factory_version)
     {:ok, definition} = Definition.parse(run.factory_version.definition)
 
@@ -47,11 +57,21 @@ defmodule Taiichi.Runs.Server do
        definition: definition,
        operation_id: operation.id,
        visited: visited,
-       worktree_path: run.worktree_path
-     }}
+       project_id: run.project_id,
+       task_path: run.task_path,
+       worktree_path: run.worktree_path,
+       agent: nil
+     }, [@start_agent]}
   end
 
   @impl true
+  def handle_event(:internal, :start_agent, station, data) do
+    case Definition.agent(data.definition, station) do
+      nil -> :keep_state_and_data
+      name -> start_agent(data, station, name)
+    end
+  end
+
   def handle_event({:call, from}, :current_station, station, _data) do
     {:keep_state_and_data, [{:reply, from, {:ok, station}}]}
   end
@@ -66,28 +86,46 @@ defmodule Taiichi.Runs.Server do
     {:keep_state_and_data, [{:reply, from, {:error, :stale_operation}}]}
   end
 
+  def handle_event({:call, from}, {:complete_operation, _, _, _}, _station, %{agent: %{}}) do
+    {:keep_state_and_data, [{:reply, from, {:error, :agent_running}}]}
+  end
+
   def handle_event(
         {:call, from},
         {:complete_operation, operator, _operation_id, params},
         station,
         data
       ) do
-    with {:ok, next, disposition} <- next_station(data, station, params),
-         :ok <- commit_worktree(data, station, operator),
-         final? = Definition.final?(data.definition, next),
-         {:ok, %{next_operation: operation}} <-
-           persist_completion(data, operator.id, params, {disposition, next}, final?) do
-      if final? do
-        remove_worktree(data)
-        {:stop_and_reply, :normal, [{:reply, from, {:ok, next}}]}
-      else
-        data = %{data | operation_id: operation.id, visited: MapSet.put(data.visited, next)}
-        {:next_state, next, data, [{:reply, from, {:ok, next}}]}
-      end
-    else
+    case complete(data, station, operator, params) do
+      {:ok, next, transition} -> reply(transition, {:reply, from, {:ok, next}})
       {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
     end
   end
+
+  def handle_event(:info, {:inference, pid, event}, _station, %{agent: %{pid: pid}} = data) do
+    handle_agent_event(event, data)
+  end
+
+  def handle_event(:info, {:EXIT, pid, reason}, station, %{agent: %{pid: pid} = agent} = data) do
+    data = %{data | agent: nil}
+
+    with :ok <- check_finished(reason, agent.result),
+         false <- Definition.inspection_required?(data.definition, station),
+         {:ok, _next, transition} <- complete_with_draft(data, station, agent.name) do
+      transition
+    else
+      # The draft waits for an Inspection.
+      true ->
+        {:keep_state, data}
+
+      {:error, reason} ->
+        log_stopped(data, station, agent.name, reason)
+        {:keep_state, data}
+    end
+  end
+
+  # The end of a port (from running git) and anything from an earlier Agent.
+  def handle_event(:info, _message, _station, _data), do: :keep_state_and_data
 
   def handle_event({:call, from}, :scrap, _station, data) do
     scrap = fn ->
@@ -96,6 +134,7 @@ defmodule Taiichi.Runs.Server do
 
     case persist(scrap) do
       {:ok, run} ->
+        stop_agent(data)
         remove_worktree(data)
         {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
 
@@ -103,6 +142,135 @@ defmodule Taiichi.Runs.Server do
         {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
     end
   end
+
+  # Whatever goes wrong is only logged: a crash here would restart the Run's
+  # process into the same failure.
+  defp start_agent(data, station, name) do
+    with :ok <- check_not_started(data),
+         {:ok, provider} <- Inference.fetch_provider(),
+         {:ok, request} <- build_request(data, station, name),
+         {:ok, _} <- store_on_operation(data, agent_started_at: DateTime.utc_now(:second)),
+         {:ok, pid} <- provider.start_link(request) do
+      {:keep_state, %{data | agent: %{pid: pid, provider: provider, name: name, result: nil}}}
+    else
+      {:error, reason} ->
+        log_stopped(data, station, name, reason)
+        :keep_state_and_data
+    end
+  catch
+    kind, reason ->
+      log_stopped(data, station, name, Exception.format(kind, reason, __STACKTRACE__))
+      :keep_state_and_data
+  end
+
+  # After a restart, the Operation may already have had an Agent. Starting
+  # another could repeat work, so that is left to a person.
+  defp check_not_started(data) do
+    if Repo.get!(Operation, data.operation_id).agent_started_at,
+      do: {:error, :already_started},
+      else: :ok
+  end
+
+  defp stop_agent(%{agent: nil}), do: :ok
+
+  defp stop_agent(%{agent: %{pid: pid, provider: provider}} = data) do
+    provider.stop(pid)
+  catch
+    kind, reason ->
+      Logger.error(
+        "Killing the Agent of Run #{data.run_id}, which could not be stopped: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      Process.exit(pid, :kill)
+  end
+
+  defp build_request(%{worktree_path: nil}, _station, _name), do: {:error, :no_worktree}
+
+  defp build_request(data, station, name) do
+    agent = data.definition.agents[name]
+    operations = Runs.get_run!(data.run_id).operations
+
+    with {:ok, task} <- get_task(data),
+         {:ok, token} <- Runs.issue_operation_token(data.operation_id) do
+      {:ok,
+       %Inference.Request{
+         worktree_path: data.worktree_path,
+         input: AgentInput.build(data.definition, station, task, operations),
+         mcp_token: token,
+         model: agent.model,
+         tools: agent.tools
+       }}
+    end
+  end
+
+  defp get_task(data) do
+    project = Projects.get_project!(data.project_id)
+
+    with {:error, :not_found} <- Tasks.get_task(project.task_dir, data.task_path),
+         do: {:error, :task_not_found}
+  end
+
+  defp handle_agent_event({:session, session_id}, data) do
+    store_on_operation(data, session_id: session_id)
+    :keep_state_and_data
+  end
+
+  defp handle_agent_event({:result, result}, data) do
+    if result.cost_usd, do: store_on_operation(data, cost_usd: result.cost_usd)
+    {:keep_state, put_in(data.agent.result, result)}
+  end
+
+  defp handle_agent_event({:activity, _activity}, _data), do: :keep_state_and_data
+
+  defp check_finished(:normal, %{error?: false}), do: :ok
+  defp check_finished(:normal, nil), do: {:error, :no_result}
+  defp check_finished(:normal, result), do: {:error, {:agent_error, result.message}}
+  defp check_finished(reason, _result), do: {:error, {:agent_exit, reason}}
+
+  defp complete_with_draft(data, station, name) do
+    draft = Repo.get!(Operation, data.operation_id).draft
+    complete(data, station, {:agent, name}, %{"artifact" => draft})
+  end
+
+  # The Operation stays open and the Run active, for a person to complete or scrap.
+  defp log_stopped(data, station, name, reason) do
+    Logger.error(
+      "Agent #{name} did not complete #{station} in Run #{data.run_id} " <>
+        "(Operation #{data.operation_id}): " <>
+        if(is_binary(reason), do: reason, else: inspect(reason))
+    )
+  end
+
+  defp store_on_operation(data, changes) do
+    persist(fn ->
+      {:ok,
+       Repo.update_all(from(o in Operation, where: o.id == ^data.operation_id), set: changes)}
+    end)
+  end
+
+  # Completes the open Operation as `operator`: a `%User{}` or `{:agent, name}`.
+  # Returns the Station that follows and the `:gen_statem` transition to it.
+  defp complete(data, station, operator, params) do
+    with {:ok, next, disposition} <- next_station(data, station, params),
+         :ok <- commit_worktree(data, station, operator),
+         final? = Definition.final?(data.definition, next),
+         {:ok, %{next_operation: operation}} <-
+           persist_completion(data, operator, params, {disposition, next}, final?) do
+      if final? do
+        remove_worktree(data)
+        {:ok, next, {:stop, :normal}}
+      else
+        data = %{data | operation_id: operation.id, visited: MapSet.put(data.visited, next)}
+        {:ok, next, {:next_state, next, data, [@start_agent]}}
+      end
+    end
+  end
+
+  defp reply({:stop, reason}, reply), do: {:stop_and_reply, reason, [reply]}
+
+  defp reply({:next_state, next, data, actions}, reply),
+    do: {:next_state, next, data, [reply | actions]}
 
   defp commit_worktree(%{worktree_path: nil}, _station, _operator), do: :ok
 
@@ -112,11 +280,17 @@ defmodule Taiichi.Runs.Server do
 
     Run: #{data.run_id}
     Station: #{station}
-    Operator: #{operator.email}
+    Operator: #{operator_name(operator)}
     """
 
     with {:ok, _output} <- Worktree.commit(data.worktree_path, message), do: :ok
   end
+
+  defp operator_name({:agent, name}), do: name
+  defp operator_name(user), do: user.email
+
+  defp operator_fields({:agent, name}), do: [operator_agent: name]
+  defp operator_fields(user), do: [operator_id: user.id]
 
   # The Run has already ended, so a worktree git cannot remove is only logged.
   defp remove_worktree(%{worktree_path: nil}), do: :ok
@@ -184,21 +358,19 @@ defmodule Taiichi.Runs.Server do
 
   # Completes the open Operation, stores its Artifact and opens an Operation on `next`.
   # A Final Station's Operation is completed on arrival and completes the Run.
-  defp persist_completion(data, operator_id, params, {disposition, next}, final?) do
+  defp persist_completion(data, operator, params, {disposition, next}, final?) do
     now = DateTime.utc_now(:second)
-    completed = [completed_at: now, operator_id: operator_id, disposition: disposition]
+    completed = [completed_at: now] ++ operator_fields(operator)
 
     Multi.new()
     |> Multi.update_all(:operation, from(v in Operation, where: v.id == ^data.operation_id),
-      set: completed
+      set: [disposition: disposition] ++ completed
     )
     |> insert_artifact(data.operation_id, params["artifact"])
-    |> Multi.insert(:next_operation, %Operation{
-      run_id: data.run_id,
-      station: next,
-      completed_at: if(final?, do: now),
-      operator_id: if(final?, do: operator_id)
-    })
+    |> Multi.insert(
+      :next_operation,
+      struct!(%Operation{run_id: data.run_id, station: next}, if(final?, do: completed, else: []))
+    )
     |> then(fn multi ->
       if final? do
         Multi.update_all(multi, :run, from(r in Run, where: r.id == ^data.run_id),
