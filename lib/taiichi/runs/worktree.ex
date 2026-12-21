@@ -22,11 +22,15 @@ defmodule Taiichi.Runs.Worktree do
 
   @doc """
   Commits everything in the worktree at `path`. The commit may be empty, so
-  every Operation has one.
+  every Operation has one. The repository's hooks may take their time: each of git's
+  steps has as long as the `:commit_timeout` application setting says, in
+  milliseconds, or five minutes. `Taiichi.Git.cancel/1` ends it early.
   """
   def commit(path, message) do
-    with {:ok, _} <- Git.run(path, ["add", "--all"]) do
-      Git.run(path, ["commit", "--quiet", "--allow-empty", "--message", message])
+    opts = [timeout: Application.get_env(:taiichi, :commit_timeout)]
+
+    with {:ok, _} <- Git.run(path, ["add", "--all"], opts) do
+      Git.run(path, ["commit", "--quiet", "--allow-empty", "--message", message], opts)
     end
   end
 

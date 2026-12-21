@@ -64,6 +64,9 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 - A **Run** gets its own git worktree when it starts, from `repo_dir`'s current `HEAD`, on branch `taiichi/run-<id>`. When the **Run** completes or is scrapped, the worktree is removed and the branch is kept. Taiichi never merges.
 - Until its worktree is made, a **Run** is `starting`. On boot Taiichi deletes a **Run** that a crash left so, and removes the worktrees that a crash left behind as their **Runs** ended.
 - Taiichi commits everything in the worktree when each **Operation** completes, with a message naming the **Run**, **Station** and **Operator**. **Agents** may also commit mid-**Operation** if their `tools` allow it.
+  - The repository's hooks run, and may sign the commit, but nothing can answer a question they ask.
+  - The **Run** can be viewed and scrapped while they run, and an **Agent**'s commit stopped. The page that a person completed an **Operation** from waits for the commit; another tab, or a reload, does not.
+  - A step of git that takes longer than five minutes is stopped. That is an **Andon** for an **Agent** and an error for a person, who can try again.
 - A person-run **Station** shows the worktree path, so the person can work there.
 
 ## Agents at work

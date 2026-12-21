@@ -90,8 +90,13 @@ defmodule Taiichi.FakeInference do
     end
   end
 
+  # Handling the end of an Agent may take a commit, which the Run does not wait for.
   defp sync(owner) do
-    _ = :sys.get_state(owner)
+    with {{:completing, _station}, _data} <- :sys.get_state(owner) do
+      receive do: (:never -> :ok), after: (5 -> :ok)
+      sync(owner)
+    end
+
     :ok
   catch
     # The Run ended.
