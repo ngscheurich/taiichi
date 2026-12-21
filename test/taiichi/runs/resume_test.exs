@@ -88,6 +88,22 @@ defmodule Taiichi.Runs.ResumeTest do
     assert %{operator_agent: "planner", artifact: %{body: "Half a plan"}, andons: []} = plan
   end
 
+  test "an Agent that ends because the machine shuts down resumes afterwards", context do
+    %{run: run, agent: agent} = context
+    FakeInference.emit(agent, {:session, "session-1"})
+    # systemd sends SIGTERM to Taiichi and `claude` at once.
+    Application.put_env(:taiichi, :stopping?, true)
+    on_exit(fn -> Application.delete_env(:taiichi, :stopping?) end)
+    FakeInference.finish(agent, {:shutdown, :sigterm})
+    assert andon(run) == nil
+    Application.delete_env(:taiichi, :stopping?)
+
+    restart()
+
+    assert_receive {:agent_started, _agent, %{resume: "session-1"}}
+    assert andon(run) == nil
+  end
+
   test "an Agent interrupted again and again is an Andon, until a person retries it", context do
     %{run: run, agent: agent} = context
     FakeInference.emit(agent, {:session, "session-1"})

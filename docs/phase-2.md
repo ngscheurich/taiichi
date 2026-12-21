@@ -120,6 +120,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 - On boot, an **Operation** whose **Agent** was running resumes its session automatically. If the resume fails, it is an **Andon**.
   - The **Agent** gets a new token and a message saying that it was interrupted. Its draft is kept.
   - It is an **Andon** without a resume when no session was stored, because Taiichi cannot tell what the **Agent** had done, or when the **Operation** was already resumed twice since a person last retried it, so that an **Agent** that takes Taiichi down does not do so for ever.
+  - An **Agent** that fails while Taiichi is shutting down counts as interrupted, not as an **Andon**: a machine that shuts down, or systemd, stops both at once.
   - All interrupted **Agents** resume at once. Each `claude` took up to 170 MB in a smoke test.
 - Each **Operation** stores its **Agent**'s session id, its activity (messages, tool calls, denials) and the cost reported at the end, added up over fresh retries. The **Run** view streams the activity live.
 

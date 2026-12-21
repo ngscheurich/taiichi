@@ -214,7 +214,12 @@ defmodule Taiichi.Runs.Server do
          :ok <- check_draft(data, station) do
       hand_over(data, station, agent)
     else
-      {:error, reason} -> fail(data, station, {:agent, agent}, reason)
+      {:error, reason} ->
+        # What stops Taiichi may stop its Agents too, such as a shutdown of the machine.
+        # Left as it is, the Operation has an Agent to resume on the next boot.
+        if stopping?(),
+          do: {:keep_state, data},
+          else: fail(data, station, {:agent, agent}, reason)
     end
   end
 
@@ -709,6 +714,12 @@ defmodule Taiichi.Runs.Server do
     end
 
     :keep_state_and_data
+  end
+
+  # A test cannot stop the system, so it uses the setting.
+  defp stopping? do
+    Application.get_env(:taiichi, :stopping?, false) or
+      match?({:stopping, _progress}, :init.get_status())
   end
 
   defp check_finished(:normal, %{error?: false}), do: :ok
