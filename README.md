@@ -9,6 +9,8 @@ The `erlexec` dependency is compiled from source, so building needs `make` and a
 
 Agents run as `claude` processes. Install [Claude Code](https://claude.com/claude-code) and log in as the user running Taiichi.
 
+To be notified in Slack, set `TAIICHI_SLACK_WEBHOOK_URL` to the URL of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) before you start Taiichi. It posts a message when a Run arrives at a Station performed by a person, an Inspection is waiting, an Andon stops a Run, or a Run completes. When the variable is unset or blank, notifications are off. The URL is a secret: anyone who has it can post to the channel.
+
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).

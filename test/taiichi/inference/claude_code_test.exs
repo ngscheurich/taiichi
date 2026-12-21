@@ -370,6 +370,13 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     refute record(context, []).env =~ "ANTHROPIC_API_KEY"
   end
 
+  test "does not show the Agent the Slack webhook URL", context do
+    System.put_env("TAIICHI_SLACK_WEBHOOK_URL", "https://hooks.slack.test/secret")
+    on_exit(fn -> System.delete_env("TAIICHI_SLACK_WEBHOOK_URL") end)
+
+    refute record(context, []).env =~ "hooks.slack.test"
+  end
+
   test "removes the MCP token's file once claude has read it", context do
     stub_claude(context.tmp_dir, """
     while [ "$1" != --mcp-config ]; do shift; done

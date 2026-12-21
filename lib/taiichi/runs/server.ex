@@ -11,7 +11,7 @@ defmodule Taiichi.Runs.Server do
   Arriving at an agent Station starts its Agent through the Inference provider,
   as a linked process. The Agent's clean exit completes the Operation with its
   draft, unless the Station asks for an Inspection: the Operation then stays open
-  (`hold_for_inspection/1`) until a person decides. Any other end is an Andon
+  (`hold_for_inspection/3`) until a person decides. Any other end is an Andon
   (`raise_andon/5`): the Operation stays open and the Run stopped until a person
   retries the Agent, completes the Operation or scraps the Run.
 
@@ -37,7 +37,7 @@ defmodule Taiichi.Runs.Server do
 
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
-  alias Taiichi.{Inference, Projects, Repo, Runs, Tasks}
+  alias Taiichi.{Inference, Notifications, Projects, Repo, Runs, Tasks}
 
   alias Taiichi.Runs.{
     Activity,
@@ -460,7 +460,7 @@ defmodule Taiichi.Runs.Server do
 
     with {:ok, _} <- store_andon(data, andon, reason) do
       Runs.broadcast(data.run_id, :run_changed)
-      :ok
+      Notifications.notify(data.run_id, station, {:andon, andon.cause})
     end
   end
 
@@ -614,7 +614,7 @@ defmodule Taiichi.Runs.Server do
   # The Agent's work completes its Operation, or first waits for an Inspection.
   defp hand_over(data, station, name) do
     if Definition.inspection_required?(data.definition, station) do
-      with :ok <- hold_for_inspection(data), do: {:ok, {:keep_state, data}}
+      with :ok <- hold_for_inspection(data, station, name), do: {:ok, {:keep_state, data}}
     else
       params = %{"artifact" => draft(data)}
 
@@ -626,7 +626,7 @@ defmodule Taiichi.Runs.Server do
   # Persisted before anyone hears of it. Whoever should know that an Inspection
   # waits is told here. The token goes first, and the draft is read in the same
   # transaction: nothing the Agent left behind can then submit another one.
-  defp hold_for_inspection(data) do
+  defp hold_for_inspection(data, station, name) do
     ended = [agent_ended_at: DateTime.utc_now(:second), token_hash: nil]
 
     Multi.new()
@@ -636,8 +636,12 @@ defmodule Taiichi.Runs.Server do
     end)
     |> then(&persist(fn -> Repo.transaction(&1) end))
     |> case do
-      {:ok, _} -> Runs.broadcast(data.run_id, :run_changed)
-      {:error, reason} -> {:error, reason}
+      {:ok, _} ->
+        Runs.broadcast(data.run_id, :run_changed)
+        Notifications.notify(data.run_id, station, {:inspection_waiting, name})
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -662,8 +666,10 @@ defmodule Taiichi.Runs.Server do
       Runs.broadcast(data.run_id, :run_changed)
 
       if final? do
+        Notifications.notify(data.run_id, next, :completed)
         {:ok, next, {:stop, :normal}}
       else
+        Runs.notify_arrival(data.run_id, data.definition, next)
         data = %{data | operation_id: operation.id, visited: MapSet.put(data.visited, next)}
         {:ok, next, {:next_state, next, data, [@start_agent]}}
       end

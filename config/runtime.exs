@@ -23,6 +23,11 @@ end
 config :taiichi, TaiichiWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# Not in tests, which must never post to Slack.
+if config_env() != :test do
+  config :taiichi, slack_webhook_url: System.get_env("TAIICHI_SLACK_WEBHOOK_URL")
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :taiichi, TaiichiWeb.Endpoint,

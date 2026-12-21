@@ -9,7 +9,7 @@ defmodule Taiichi.Runs do
   require Logger
 
   alias Ecto.Multi
-  alias Taiichi.{Factories, Repo}
+  alias Taiichi.{Factories, Notifications, Repo}
   alias Taiichi.Accounts.Scope
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
@@ -36,8 +36,10 @@ defmodule Taiichi.Runs do
     else
       with {:ok, run} <- insert_run(user, project, task_path, version, definition),
            {:ok, run} <- create_worktree(run, project.repo_dir),
-           {:ok, _pid} <- start_process(run.id),
-           do: {:ok, run}
+           {:ok, _pid} <- start_process(run.id) do
+        notify_arrival(run.id, definition, definition.start)
+        {:ok, run}
+      end
     end
   end
 
@@ -136,6 +138,13 @@ defmodule Taiichi.Runs do
   @doc false
   def broadcast(run_id, message),
     do: Phoenix.PubSub.broadcast(Taiichi.PubSub, topic(run_id), message)
+
+  @doc false
+  def notify_arrival(run_id, definition, station) do
+    if Definition.person_run?(definition, station),
+      do: Notifications.notify(run_id, station, :arrived),
+      else: :ok
+  end
 
   defp topic(run_id), do: "run:#{run_id}"
 

@@ -22,6 +22,9 @@ config :taiichi, worktree_root: Path.join(System.tmp_dir!(), "taiichi-test-workt
 # Agents do nothing unless a test drives them.
 config :taiichi, inference_provider: Taiichi.FakeInference
 
+# Nothing is ever posted to Slack: tests that set a webhook URL answer the request.
+config :taiichi, slack_req_options: [plug: {Req.Test, Taiichi.Notifications.Slack}]
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :taiichi, TaiichiWeb.Endpoint,

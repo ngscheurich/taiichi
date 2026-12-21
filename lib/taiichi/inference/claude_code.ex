@@ -167,8 +167,14 @@ defmodule Taiichi.Inference.ClaudeCode do
       :notify_group_exit,
       {:kill_timeout, @kill_timeout},
       {:cd, request.worktree_path},
-      # Either would replace the login and bill an API account.
-      {:env, [{"ANTHROPIC_API_KEY", false}, {"ANTHROPIC_AUTH_TOKEN", false}]}
+      # Either of the first two would replace the login and bill an API account. The
+      # last is a secret that the Agent has no use for.
+      {:env,
+       [
+         {"ANTHROPIC_API_KEY", false},
+         {"ANTHROPIC_AUTH_TOKEN", false},
+         {"TAIICHI_SLACK_WEBHOOK_URL", false}
+       ]}
     ]
 
     case :exec.run_link([executable | args(request, session_id, state.config_dir)], options) do
