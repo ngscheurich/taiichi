@@ -200,7 +200,7 @@ defmodule Taiichi.Runs.AgentTest do
       end)
 
     refute_received {:agent_started, _, _}
-    assert log =~ "already_started"
+    assert log =~ "restarted while the Agent was working"
 
     assert {:ok, "implement"} =
              complete_open_operation(context.scope, run.id, %{"artifact" => "Mine"})
@@ -290,9 +290,8 @@ defmodule Taiichi.Runs.AgentTest do
   for {name, events, draft, reason, logged} <- [
         {"crashes", [], "The plan", {:shutdown, :boom}, ":boom"},
         {"reports an error", [@error_result], "The plan", :normal, "Overloaded"},
-        {"exits without a result", [], "The plan", :normal, "no_result"},
-        {"exits without its required Artifact", [@ok_result], nil, :normal,
-         "station_artifact_required"}
+        {"exits without a result", [], "The plan", :normal, "without reporting a result"},
+        {"exits without its required Artifact", [@ok_result], nil, :normal, "without submitting"}
       ] do
     @tag events: events, draft: draft, reason: reason, logged: logged
     test "an Agent that #{name} leaves the Operation open for a person", context do
@@ -326,7 +325,7 @@ defmodule Taiichi.Runs.AgentTest do
     Application.delete_env(:taiichi, :inference_provider)
     on_exit(fn -> Application.put_env(:taiichi, :inference_provider, provider) end)
 
-    assert_start_fails(context, "no_inference_provider")
+    assert_start_fails(context, "No Inference provider")
   end
 
   test "the Operation stays open when the provider raises", context do
@@ -341,7 +340,7 @@ defmodule Taiichi.Runs.AgentTest do
 
   test "the Operation stays open when the Task is missing", context do
     File.rm!(Path.join(context.project.task_dir, "fix.md"))
-    assert_start_fails(context, "task_not_found")
+    assert_start_fails(context, "file is missing")
   end
 
   defp assert_start_fails(context, logged) do

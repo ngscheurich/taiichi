@@ -29,6 +29,21 @@ defmodule Taiichi.Runs.AgentInput do
     |> Enum.join("\n\n")
   end
 
+  @doc """
+  The message that resumes the session of an Agent after an Andon, with the
+  person's `note`, which may be nil.
+  """
+  def resume(%Definition{} = definition, station, note) do
+    [
+      "You stopped before your work at the Station `#{station}` was complete. " <>
+        "Continue where you left off.",
+      section("A note from a person", note),
+      section("Your Artifact", artifact_instructions(definition, station))
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
+  end
+
   defp artifact_instructions(definition, station) do
     rule =
       if Definition.artifact_required?(definition, station),

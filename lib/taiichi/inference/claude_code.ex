@@ -29,12 +29,35 @@ defmodule Taiichi.Inference.ClaudeCode do
   @impl Taiichi.Inference.Provider
   def stop(agent), do: GenServer.stop(agent, :normal, :infinity)
 
+  @impl Taiichi.Inference.Provider
+  def describe_failure({:not_found, name}), do: "The program `#{name}` was not found."
+  def describe_failure({:not_started, reason}), do: "claude did not start: #{inspect(reason)}"
+
+  def describe_failure({:mcp_not_connected, status}),
+    do: "claude could not connect to Taiichi's MCP endpoint (#{status})."
+
+  def describe_failure(:session_not_found), do: "claude no longer has the Agent's session."
+
+  def describe_failure({:claude_exit, how, stderr}) do
+    ended =
+      case how do
+        {:status, status} -> "claude exited with status #{status}."
+        {:signal, signal, _core?} -> "claude was ended by the signal #{signal}."
+        reason -> "claude ended: #{inspect(reason)}"
+      end
+
+    if stderr == "", do: ended, else: "#{ended}\n\n#{stderr}"
+  end
+
+  def describe_failure(reason), do: inspect(reason)
+
   @impl GenServer
   def init({request, owner}) do
     Process.flag(:trap_exit, true)
 
     state = %{
       owner: owner,
+      resume?: request.resume != nil,
       os_process: nil,
       os_pid: nil,
       group_gone?: false,
@@ -172,7 +195,12 @@ defmodule Taiichi.Inference.ClaudeCode do
   defp maybe_finish(%{exit: :normal} = state), do: {:stop, :normal, state}
 
   defp maybe_finish(%{exit: {:exit_status, status}} = state) do
-    {:stop, {:shutdown, {:claude_exit, :exec.status(status), String.trim(state.stderr)}}, state}
+    # Only the message tells this from any other failure.
+    if state.resume? and state.stderr =~ "No conversation found with session ID" do
+      {:stop, {:shutdown, :session_not_found}, state}
+    else
+      {:stop, {:shutdown, {:claude_exit, :exec.status(status), String.trim(state.stderr)}}, state}
+    end
   end
 
   # erlexec itself ended.

@@ -61,62 +61,38 @@ defmodule TaiichiWeb.RunLive.Show do
           <code id="run-worktree" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
         </p>
 
-        <p
-          :if={@agent_running?}
-          id="agent-running"
-          role="status"
-          class="mt-4 flex items-center gap-2 text-sm"
-        >
-          <span class="loading loading-dots loading-sm text-primary" aria-hidden="true"></span>
-          <span><span class="font-mono">{@current.agent}</span> is working</span>
-        </p>
+        <div :if={@agent_running?} class="mt-4 flex items-center justify-between gap-4">
+          <p id="agent-running" role="status" class="flex items-center gap-2 text-sm">
+            <span class="loading loading-dots loading-sm text-primary" aria-hidden="true"></span>
+            <span><span class="font-mono">{@current.agent}</span> is working</span>
+          </p>
+          <button
+            id="stop-agent"
+            type="button"
+            phx-click="stop"
+            phx-value-operation-id={@current.operation_id}
+            phx-disable-with="Stopping..."
+            class="btn btn-sm btn-outline btn-error"
+          >
+            <.icon name="hero-stop" class="size-4" /> Stop
+          </button>
+        </div>
 
-        <.form
-          :if={@run.status == :active && !@agent_running?}
-          for={@form}
-          id="complete-operation-form"
-          phx-change="edit"
-          phx-submit="complete"
+        <.completion_form
+          :if={@run.status == :active && !@agent_running? && is_nil(@current.andon)}
+          form={@form}
+          current={@current}
           class="mt-6"
-        >
-          <input type="hidden" name={@form[:operation_id].name} value={@current.operation_id} />
-          <fieldset :if={@current.dispositions != []} id="dispositions" class="mb-4">
-            <legend class="mb-2 text-sm font-medium">Disposition</legend>
-            <div class="flex flex-wrap gap-4">
-              <label
-                :for={disposition <- @current.dispositions}
-                class="flex cursor-pointer items-center gap-2"
-              >
-                <input
-                  type="radio"
-                  name={@form[:disposition].name}
-                  value={disposition}
-                  checked={@form[:disposition].value == disposition}
-                  class="radio radio-sm radio-primary"
-                />
-                <span class="font-mono text-sm">{disposition}</span>
-              </label>
-            </div>
-          </fieldset>
-          <.input
-            field={@form[:artifact]}
-            id={"operation-artifact-#{@current.operation_id}"}
-            type="textarea"
-            label={
-              cond do
-                @current.artifact_required -> "Artifact (Markdown, required)"
-                @current.rework != [] -> "Artifact (Markdown, required for rework)"
-                true -> "Artifact (Markdown, optional)"
-              end
-            }
-            rows="8"
-            class="w-full textarea font-mono text-sm"
-          />
-          <.button id="complete-operation" variant="primary" phx-disable-with="Completing...">
-            Complete Operation
-          </.button>
-        </.form>
+        />
       </section>
+
+      <.andon_panel
+        :if={@current.andon}
+        run={@run}
+        current={@current}
+        form={@form}
+        note_form={@note_form}
+      />
 
       <.activity_panel
         :if={@shown}
@@ -201,11 +177,7 @@ defmodule TaiichiWeb.RunLive.Show do
   def handle_event("complete", %{"operation" => params}, socket) do
     %{run: run, current: current, current_scope: scope} = socket.assigns
 
-    operation_id =
-      case Integer.parse(params["operation_id"] || "") do
-        {id, ""} -> id
-        _ -> nil
-      end
+    operation_id = parse_id(params["operation_id"])
 
     # Stations with several successors are reviewed through the Review provider.
     result =
@@ -243,6 +215,40 @@ defmodule TaiichiWeb.RunLive.Show do
       do: {:noreply, assign(socket, :form, to_form(params, as: :operation))},
       else: {:noreply, socket}
   end
+
+  def handle_event("edit_note", %{"retry" => params}, socket) do
+    if parse_id(params["andon_id"]) == andon_id(socket.assigns.current),
+      do: {:noreply, assign(socket, :note_form, to_form(params, as: :retry))},
+      else: {:noreply, socket}
+  end
+
+  def handle_event("stop", params, socket) do
+    %{run: run, current_scope: scope} = socket.assigns
+
+    case Runs.stop_agent(scope, run.id, parse_id(params["operation-id"])) do
+      :ok ->
+        {:noreply, socket |> clear_flash() |> load_run()}
+
+      # The Andon or the Inspection it now waits for shows why.
+      {:error, :agent_not_running} ->
+        {:noreply, load_run(socket)}
+
+      {:error, reason} when reason in [:stale_operation, :not_active] ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "The Agent had already finished. Showing the latest.")
+         |> load_run()}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not stop the Agent. Try again.")}
+    end
+  end
+
+  def handle_event("retry", %{"retry" => params}, socket),
+    do: retry(socket, params["andon_id"], :resume, params["note"])
+
+  def handle_event("retry_fresh", params, socket),
+    do: retry(socket, params["andon-id"], :fresh, nil)
 
   def handle_event("show_activity", %{"id" => id}, socket) do
     operations = Enum.filter(socket.assigns.run.operations, & &1.agent_started_at)
@@ -301,6 +307,177 @@ defmodule TaiichiWeb.RunLive.Show do
   end
 
   def handle_info(:run_changed, socket), do: {:noreply, load_run(socket)}
+
+  defp retry(socket, andon_id, how, note) do
+    case Runs.retry_agent(socket.assigns.run.id, parse_id(andon_id), how, note) do
+      :ok ->
+        {:noreply, socket |> clear_flash() |> load_run()}
+
+      {:error, reason} when reason in [:stale_andon, :not_active] ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "This Andon was dealt with elsewhere. Showing the latest.")
+         |> load_run()}
+
+      {:error, _reason} ->
+        {:noreply,
+         socket |> put_flash(:error, "Could not retry the Agent. Try again.") |> load_run()}
+    end
+  end
+
+  # From the browser, so it may be anything. Nothing has the id nil.
+  defp parse_id(value) do
+    case Integer.parse(value || "") do
+      {id, ""} -> id
+      _ -> nil
+    end
+  end
+
+  defp andon_id(%{andon: %{id: id}}), do: id
+  defp andon_id(_current), do: nil
+
+  attr :form, :any, required: true
+  attr :current, :map, required: true
+  attr :class, :any, default: nil
+
+  defp completion_form(assigns) do
+    ~H"""
+    <.form
+      for={@form}
+      id="complete-operation-form"
+      phx-change="edit"
+      phx-submit="complete"
+      class={@class}
+    >
+      <input type="hidden" name={@form[:operation_id].name} value={@current.operation_id} />
+      <fieldset :if={@current.dispositions != []} id="dispositions" class="mb-4">
+        <legend class="mb-2 text-sm font-medium">Disposition</legend>
+        <div class="flex flex-wrap gap-4">
+          <label
+            :for={disposition <- @current.dispositions}
+            class="flex cursor-pointer items-center gap-2"
+          >
+            <input
+              type="radio"
+              name={@form[:disposition].name}
+              value={disposition}
+              checked={@form[:disposition].value == disposition}
+              class="radio radio-sm radio-primary"
+            />
+            <span class="font-mono text-sm">{disposition}</span>
+          </label>
+        </div>
+      </fieldset>
+      <.input
+        field={@form[:artifact]}
+        id={"operation-artifact-#{@current.operation_id}"}
+        type="textarea"
+        label={
+          cond do
+            @current.artifact_required -> "Artifact (Markdown, required)"
+            @current.rework != [] -> "Artifact (Markdown, required for rework)"
+            true -> "Artifact (Markdown, optional)"
+          end
+        }
+        rows="8"
+        class="w-full textarea font-mono text-sm"
+      />
+      <.button id="complete-operation" variant="primary" phx-disable-with="Completing...">
+        Complete Operation
+      </.button>
+    </.form>
+    """
+  end
+
+  attr :run, :any, required: true
+  attr :current, :map, required: true, doc: "the current step, with an Andon"
+  attr :form, :any, required: true
+  attr :note_form, :any, required: true
+
+  # The cause may quote the Agent, so it is only ever shown as plain text.
+  defp andon_panel(assigns) do
+    ~H"""
+    <section id="andon" class="mt-8 rounded-box border border-error/50 p-6">
+      <div role="alert">
+        <h2 class="flex items-center gap-2 font-semibold text-error">
+          <.icon name="hero-exclamation-triangle" class="size-5" /> Andon
+        </h2>
+        <p class="mt-1 text-sm">
+          <span class="font-mono">{@current.agent}</span>
+          did not complete this Operation. The Run waits for you.
+        </p>
+        <pre
+          id="andon-cause"
+          tabindex="0"
+          class="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-base-200 p-3 font-mono text-xs"
+          phx-no-format
+        >{@current.andon.cause}</pre>
+      </div>
+
+      <div class="mt-6">
+        <h3 class="text-sm font-semibold">Retry the Agent</h3>
+        <.form
+          :if={@current.session_id}
+          for={@note_form}
+          id="retry-form"
+          phx-change="edit_note"
+          phx-submit="retry"
+          class="mt-2"
+        >
+          <input type="hidden" name={@note_form[:andon_id].name} value={@current.andon.id} />
+          <.input
+            field={@note_form[:note]}
+            id={"retry-note-#{@current.andon.id}"}
+            type="textarea"
+            label="Note to the Agent (optional)"
+            rows="3"
+            class="w-full textarea text-sm"
+          />
+          <.button id="retry" variant="primary" phx-disable-with="Retrying...">
+            <.icon name="hero-arrow-path" /> Retry
+          </.button>
+          <span class="ml-2 text-xs opacity-70">Continues its session.</span>
+        </.form>
+        <div class="mt-4">
+          <button
+            id="retry-fresh"
+            type="button"
+            phx-click="retry_fresh"
+            phx-value-andon-id={@current.andon.id}
+            phx-disable-with="Retrying..."
+            class="btn btn-outline"
+          >
+            Retry fresh
+          </button>
+          <span class="ml-2 text-xs opacity-70">
+            Starts a new session in the same worktree. An Artifact it had submitted is discarded.
+          </span>
+        </div>
+      </div>
+
+      <div class="mt-6 border-t border-base-300 pt-6">
+        <h3 class="text-sm font-semibold">Complete the Operation yourself</h3>
+        <p :if={@run.worktree_path} class="mt-2 text-sm">
+          Work in
+          <code id="andon-worktree" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
+        </p>
+        <.completion_form form={@form} current={@current} class="mt-3" />
+      </div>
+
+      <div class="mt-6 border-t border-base-300 pt-6">
+        <button
+          id="scrap-stopped-run"
+          type="button"
+          phx-click="scrap"
+          data-confirm="Scrap this Run? It cannot be resumed, and uncommitted changes in its worktree are lost."
+          class="btn btn-ghost btn-sm text-error"
+        >
+          <.icon name="hero-x-circle" class="size-4" /> Scrap the Run
+        </button>
+      </div>
+    </section>
+    """
+  end
 
   attr :operation, Operation, required: true
   attr :activities, :any, required: true, doc: "the stream"
@@ -416,12 +593,19 @@ defmodule TaiichiWeb.RunLive.Show do
         do: socket.assigns.form,
         else: to_form(%{"artifact" => "", "disposition" => nil}, as: :operation)
 
+    # Likewise for a note and the next Andon.
+    note_form =
+      if current.andon && andon_id(socket.assigns[:current]) == current.andon.id,
+        do: socket.assigns.note_form,
+        else: to_form(%{"note" => ""}, as: :retry)
+
     socket
     |> assign(
       run: run,
       agent_running?: agent_running?,
       current: current,
       form: form,
+      note_form: note_form,
       rework_ids: Runs.rework_operation_ids(run)
     )
     |> stream(:operations, run.operations, reset: true)

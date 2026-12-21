@@ -116,11 +116,11 @@ defmodule Taiichi.Runs do
     end
   end
 
-  @doc "Gets a Run with its Operations (oldest first, with Operator and Artifact) and Factory Version."
+  @doc "Gets a Run with its Operations (oldest first, with Operator, Artifact and Andons) and Factory Version."
   def get_run!(id) do
     Run
     |> Repo.get!(id)
-    |> Repo.preload(operations: [:operator, :artifact], factory_version: :factory)
+    |> Repo.preload(operations: [:operator, :artifact, :andons], factory_version: :factory)
   end
 
   @doc """
@@ -208,6 +208,32 @@ defmodule Taiichi.Runs do
   def agent_running?(run_id), do: call(run_id, :agent_running?) == {:ok, true}
 
   @doc """
+  Stops the Agent working on the Run's open Operation, `operation_id`, as the
+  scope's user, which is an Andon. The Andon is persisted first; this returns
+  once the Agent has ended. Returns `{:error, :stale_operation}` when
+  `operation_id` is no longer the open Operation, `{:error, :agent_not_running}`
+  when no Agent works on it, and `{:error, :not_active}` when the Run has no process.
+  """
+  def stop_agent(%Scope{user: user}, run_id, operation_id),
+    do: call(run_id, {:stop_agent, user, operation_id})
+
+  @doc """
+  Retries the Agent stopped by the Andon `andon_id`, in the same Operation and
+  worktree. `:resume` continues its session, with an optional `note` as part of
+  the next message. `:fresh` starts a new session, without the draft the earlier
+  one submitted; it takes no note.
+
+  Returns `:ok` once that is persisted and the Agent was started; an Agent that
+  could not start is another Andon. Returns `{:error, :stale_andon}` when the
+  Andon no longer stops the Run, such as after another retry, `{:error, :no_session}`
+  when there is none to resume, and `{:error, :not_active}` when the Run has no process.
+  """
+  def retry_agent(run_id, andon_id, how, note \\ nil) when how in [:resume, :fresh] do
+    note = if how == :resume and String.trim(note || "") != "", do: note
+    call(run_id, {:retry_agent, andon_id, how, note})
+  end
+
+  @doc """
   Completes the Run's open Operation, `operation_id`, as the scope's user through the
   Run's process, which persists the transition before replying. Returns
   `{:error, :stale_operation}` when `operation_id` is no longer the open Operation, and
@@ -280,7 +306,8 @@ defmodule Taiichi.Runs do
   The current step of a Run loaded by `get_run!/1`: its open (latest) Operation's
   id and Station, with that Station's Agent (nil when a person performs it) and description, its Dispositions (sorted; `[]`
   unless it has several successors), whether the Station always requires an
-  Artifact, and which of its Dispositions are Rework.
+  Artifact, which of its Dispositions are Rework, its Agent's session (nil when
+  there is none to resume) and the Andon that stops the Run (nil when none does).
   """
   def current_step(%Run{operations: operations} = run) do
     operation = List.last(operations)
@@ -295,7 +322,9 @@ defmodule Taiichi.Runs do
       description: definition.stations[operation.station].description,
       dispositions: dispositions,
       artifact_required: Definition.artifact_required?(definition, operation.station),
-      rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1))
+      rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1)),
+      session_id: operation.session_id,
+      andon: if(run.status == :active, do: Operation.open_andon(operation))
     }
   end
 

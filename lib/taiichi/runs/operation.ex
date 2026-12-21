@@ -9,10 +9,12 @@ defmodule Taiichi.Runs.Operation do
   submit it.
 
   The Operator is a person (`operator`) or an Agent (`operator_agent`, its name).
-  `agent_started_at` is set just before an Agent is first started on the
-  Operation and never cleared, so on an open Operation it says that one was
-  started, not that one is running. `session_id` and `cost_usd` are the Agent's,
-  as its provider reported them.
+  `agent_started_at` is set just before an Agent is started or retried on the
+  Operation, and `agent_ended_at` once Taiichi has handled its end. An open
+  Operation with the first but not the second had an Agent at work when Taiichi
+  last wrote it. With both, it has an open Andon or its Agent finished and waits
+  for an Inspection. `session_id` and `cost_usd` are the Agent's, as its provider
+  reported them.
   """
   use Ecto.Schema
 
@@ -24,15 +26,23 @@ defmodule Taiichi.Runs.Operation do
     field :token_hash, :binary, redact: true
     field :operator_agent, :string
     field :agent_started_at, :utc_datetime
+    field :agent_ended_at, :utc_datetime
     field :session_id, :string
     field :cost_usd, :float
 
     belongs_to :run, Taiichi.Runs.Run
     belongs_to :operator, Taiichi.Accounts.User
     has_one :artifact, Taiichi.Runs.Artifact
+    has_many :andons, Taiichi.Runs.Andon, preload_order: [asc: :id]
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
+
+  @doc "The Operation's open Andon, or nil. Needs `andons` preloaded, and an active Run."
+  def open_andon(%__MODULE__{completed_at: nil, andons: andons}),
+    do: Enum.find(andons, &is_nil(&1.retried_at))
+
+  def open_andon(%__MODULE__{}), do: nil
 
   @doc "The Agent's name or the person's email address; nil while open. Needs `operator` preloaded."
   def operator_name(%__MODULE__{operator_agent: name}) when is_binary(name), do: name

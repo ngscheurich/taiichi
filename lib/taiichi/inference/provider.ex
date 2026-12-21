@@ -9,7 +9,9 @@ defmodule Taiichi.Inference.Provider do
   It ends when the Agent does, and its exit reason says how: `:normal` when the
   Agent finished by itself, anything else when it did not. Use
   `{:shutdown, reason}` for a failure that needs no crash report. A Run accepts
-  `:normal` only after a `:result` event without an error.
+  `:normal` only after a `:result` event without an error. Use
+  `{:shutdown, :session_not_found}` when the session in `Request.resume` does not
+  exist, so that nobody is offered to resume it again.
 
   When the caller dies, so must the Agent and everything it started.
   """
@@ -41,4 +43,10 @@ defmodule Taiichi.Inference.Provider do
   process then ends, whatever its reason; the caller knows it asked.
   """
   @callback stop(pid()) :: :ok
+
+  @doc """
+  Says for a person what the provider's own failure means: the `reason` in an
+  exit with `{:shutdown, reason}` or in `{:error, reason}` from `start_link/1`.
+  """
+  @callback describe_failure(reason :: term()) :: String.t()
 end

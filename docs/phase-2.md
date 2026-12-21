@@ -93,14 +93,16 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 - An **Andon** stops the **Run** when:
   - the **Agent** exits with an error;
   - it exits without an **Artifact** at a **Station** whose `artifact` is `required`;
-  - an automatic resume fails;
+  - it cannot start, or its worktree cannot be committed;
+  - Taiichi restarted while it was working, until automatic resume exists, and then when that fails;
   - a person presses **Stop** on a running **Agent**.
 - There is no automatic timeout.
 - From an **Andon**, a person can:
-  - **retry**, resuming the session with an optional note;
-  - **retry fresh**, starting a new session in the same **Operation** and worktree;
+  - **retry**, resuming the session with an optional note, when there is a session to resume. The draft **Artifact** is kept;
+  - **retry fresh**, starting a new session in the same **Operation** and worktree. The worktree is left as it is. The draft is discarded: the new session does not know of it, so it could pass for the new session's work;
   - complete the **Operation** themselves;
   - scrap the **Run**.
+- An **Andon** and its cause are stored, so a stopped **Run** is still stopped after a restart. **Stop** records who pressed it, and wins over a normal end that Taiichi has not handled yet.
 - **Runs** have no failed status; a stopped **Run** stays active.
 
 ## Engine

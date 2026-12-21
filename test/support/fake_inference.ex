@@ -54,6 +54,9 @@ defmodule Taiichi.FakeInference do
   @impl Taiichi.Inference.Provider
   def stop(agent), do: GenServer.stop(agent, :normal)
 
+  @impl Taiichi.Inference.Provider
+  def describe_failure(reason), do: "The fake Agent failed: #{inspect(reason)}"
+
   @impl GenServer
   def init({request, owner}) do
     if observer = Process.whereis(@observer),

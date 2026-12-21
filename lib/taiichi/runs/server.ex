@@ -10,9 +10,10 @@ defmodule Taiichi.Runs.Server do
 
   Arriving at an agent Station starts its Agent through the Inference provider,
   as a linked process. The Agent's clean exit completes the Operation with its
-  draft, unless the Station asks for an Inspection. Any other end leaves the
-  Operation open for a person. A Run's process that restarts does not start an
-  Agent for an Operation that already had one.
+  draft, unless the Station asks for an Inspection. Any other end is an Andon
+  (`raise_andon/5`): the Operation stays open and the Run stopped until a person
+  retries the Agent, completes the Operation or scraps the Run. A Run's process
+  that restarts starts an Agent only for an Operation that never had one.
   """
   @behaviour :gen_statem
 
@@ -26,7 +27,17 @@ defmodule Taiichi.Runs.Server do
   alias Taiichi.Factories.Definition
   alias Ecto.Multi
   alias Taiichi.{Inference, Projects, Repo, Runs, Tasks}
-  alias Taiichi.Runs.{Activity, AgentInput, Artifact, Operation, RepositoryRules, Run, Worktree}
+
+  alias Taiichi.Runs.{
+    Activity,
+    AgentInput,
+    Andon,
+    Artifact,
+    Operation,
+    RepositoryRules,
+    Run,
+    Worktree
+  }
 
   def child_spec(run_id) do
     %{id: {__MODULE__, run_id}, start: {__MODULE__, :start_link, [run_id]}, restart: :transient}
@@ -71,7 +82,7 @@ defmodule Taiichi.Runs.Server do
   def handle_event(:internal, :start_agent, station, data) do
     case Definition.agent(data.definition, station) do
       nil -> :keep_state_and_data
-      name -> start_agent(data, station, name)
+      name -> arrive(data, station, name)
     end
   end
 
@@ -117,19 +128,58 @@ defmodule Taiichi.Runs.Server do
     data = %{data | agent: nil}
 
     with :ok <- check_finished(reason, agent.result),
+         :ok <- check_draft(data, station),
          false <- Definition.inspection_required?(data.definition, station),
          {:ok, _next, transition} <- complete_with_draft(data, station, agent.name) do
       transition
     else
       # The draft waits for an Inspection.
       true ->
+        store_on_operation(data, agent_ended_at: DateTime.utc_now(:second))
         Runs.broadcast(data.run_id, :run_changed)
         {:keep_state, data}
 
       {:error, reason} ->
-        log_stopped(data, station, agent.name, reason)
-        Runs.broadcast(data.run_id, :run_changed)
+        raise_andon(data, station, reason, agent.provider, agent.redact)
         {:keep_state, data}
+    end
+  end
+
+  def handle_event({:call, from}, {:stop_agent, _user, operation_id}, _station, data)
+      when operation_id != data.operation_id do
+    {:keep_state_and_data, [{:reply, from, {:error, :stale_operation}}]}
+  end
+
+  def handle_event({:call, from}, {:stop_agent, _, _}, _station, %{agent: nil}) do
+    {:keep_state_and_data, [{:reply, from, {:error, :agent_not_running}}]}
+  end
+
+  # That a person asked is stored first: how the Agent then ends does not tell.
+  # From here on Stop wins, even over a normal end already on its way.
+  def handle_event({:call, from}, {:stop_agent, user, _operation_id}, station, data) do
+    case raise_andon(data, station, {:stopped, user}) do
+      :ok ->
+        stop_agent(data)
+        take_last_events(data)
+        {:keep_state, %{data | agent: nil}, [{:reply, from, :ok}]}
+
+      {:error, reason} ->
+        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+    end
+  end
+
+  def handle_event({:call, from}, {:retry_agent, andon_id, how, note}, station, data) do
+    name = Definition.agent(data.definition, station)
+
+    # An Andon is retried once, so a second request finds another one or none.
+    with %Andon{id: ^andon_id} = andon <- open_andon(data),
+         {:ok, session} <- session_to_retry(data, how),
+         {:ok, _} <- persist_retry(data, andon, how, note) do
+      message = session && {session, AgentInput.resume(data.definition, station, note)}
+      {:keep_state, start_agent(data, station, name, message), [{:reply, from, :ok}]}
+    else
+      {:error, reason} -> {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+      _none_or_another -> {:keep_state_and_data, [{:reply, from, {:error, :stale_andon}}]}
     end
   end
 
@@ -153,37 +203,138 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  # Whatever goes wrong is only logged: a crash here would restart the Run's
-  # process into the same failure.
-  defp start_agent(data, station, name) do
-    with :ok <- check_not_started(data),
-         {:ok, provider} <- Inference.fetch_provider(),
-         {:ok, request} <- build_request(data, station, name),
-         {:ok, _} <- store_on_operation(data, agent_started_at: DateTime.utc_now(:second)),
-         {:ok, pid} <- provider.start_link(request) do
+  # On arrival, or when the Run's process has restarted.
+  defp arrive(data, station, name) do
+    operation = Repo.get!(Operation, data.operation_id)
+
+    cond do
+      open_andon(data) ->
+        :keep_state_and_data
+
+      is_nil(operation.agent_started_at) ->
+        {:keep_state, start_agent(data, station, name)}
+
+      # Its Agent finished and waits for an Inspection.
+      operation.agent_ended_at ->
+        :keep_state_and_data
+
+      # Its Agent died with the process before this one.
+      true ->
+        raise_andon(data, station, :interrupted)
+        :keep_state_and_data
+    end
+  end
+
+  # Starts an Agent and returns the data that holds it. `resume` is
+  # `{session_id, message}`, or nil for a fresh session. Whatever goes wrong is an
+  # Andon: a crash here would restart the Run's process into the same failure.
+  defp start_agent(data, station, name, resume \\ nil) do
+    with {:ok, provider} <- Inference.fetch_provider(),
+         {:ok, request} <- build_request(data, station, name, resume) do
       # A function, so that a crash report of this state does not show the token.
       redact = &String.replace(&1, request.mcp_token, "[MCP token]")
 
-      {:keep_state,
-       %{data | agent: %{pid: pid, provider: provider, name: name, result: nil, redact: redact}}}
+      case launch(data, provider, request) do
+        {:ok, pid} ->
+          agent = %{pid: pid, provider: provider, name: name, result: nil, redact: redact}
+          %{data | agent: agent}
+
+        {:error, reason} ->
+          raise_andon(data, station, reason, provider, redact)
+          data
+      end
     else
       {:error, reason} ->
-        log_stopped(data, station, name, reason)
-        :keep_state_and_data
+        raise_andon(data, station, reason)
+        data
     end
   catch
     kind, reason ->
-      log_stopped(data, station, name, Exception.format(kind, reason, __STACKTRACE__))
-      :keep_state_and_data
+      raise_andon(data, station, raised(kind, reason, __STACKTRACE__))
+      data
   end
 
-  # After a restart, the Operation may already have had an Agent. Starting
-  # another could repeat work, so that is left to a person.
-  defp check_not_started(data) do
-    if Repo.get!(Operation, data.operation_id).agent_started_at,
-      do: {:error, :already_started},
-      else: :ok
+  defp launch(data, provider, request) do
+    started = [agent_started_at: DateTime.utc_now(:second), agent_ended_at: nil]
+
+    with {:ok, _} <- store_on_operation(data, started),
+         {:error, reason} <- provider.start_link(request),
+         do: {:error, {:not_started, reason}}
+  catch
+    kind, reason -> {:error, raised(kind, reason, __STACKTRACE__)}
   end
+
+  defp raised(kind, reason, stacktrace),
+    do: {:raised, Exception.format_banner(kind, reason, stacktrace)}
+
+  # Stops the Run, with the cause persisted before anyone hears of it. Whoever
+  # should know of an Andon is told here. One that cannot be stored is only
+  # logged: the Operation then still looks like one with an Agent at work, which
+  # is an Andon when this process restarts.
+  defp raise_andon(data, station, reason, provider \\ nil, redact \\ & &1) do
+    andon = %Andon{
+      operation_id: data.operation_id,
+      cause: Andon.cause(reason, provider, redact),
+      stopped_by_id: with({:stopped, user} <- reason, do: user.id, else: (_ -> nil))
+    }
+
+    if !andon.stopped_by_id do
+      Logger.error(
+        "Andon at #{station} in Run #{data.run_id} (Operation #{data.operation_id}): " <>
+          andon.cause
+      )
+    end
+
+    with {:ok, _} <- store_andon(data, andon, reason) do
+      Runs.broadcast(data.run_id, :run_changed)
+      :ok
+    end
+  end
+
+  # Whatever is left of the Agent can no longer submit anything.
+  defp store_andon(data, andon, reason) do
+    ended = [agent_ended_at: DateTime.utc_now(:second), token_hash: nil]
+    ended = if session_lost?(reason), do: [session_id: nil] ++ ended, else: ended
+
+    Multi.new()
+    |> Multi.insert(:andon, andon)
+    |> Multi.update_all(:operation, open_operation(data), set: ended)
+    |> then(&persist(fn -> Repo.transaction(&1) end))
+  end
+
+  defp session_lost?({:agent_exit, {:shutdown, :session_not_found}, _message}), do: true
+  defp session_lost?(_reason), do: false
+
+  defp session_to_retry(_data, :fresh), do: {:ok, nil}
+
+  defp session_to_retry(data, :resume) do
+    case Repo.get!(Operation, data.operation_id).session_id do
+      nil -> {:error, :no_session}
+      session_id -> {:ok, session_id}
+    end
+  end
+
+  # In one step, so that the Operation never looks like one that waits for an
+  # Inspection. A fresh session does not know the earlier one's draft, which
+  # could otherwise pass for its own.
+  defp persist_retry(data, andon, how, note) do
+    now = DateTime.utc_now(:second)
+    started = [agent_started_at: now, agent_ended_at: nil]
+    started = if how == :fresh, do: [session_id: nil, draft: nil] ++ started, else: started
+
+    Multi.new()
+    |> Multi.update(:andon, Ecto.Changeset.change(andon, retried_at: now, note: note))
+    |> Multi.update_all(:operation, open_operation(data), set: started)
+    |> then(&persist(fn -> Repo.transaction(&1) end))
+  end
+
+  defp open_andon(data) do
+    Repo.one(
+      from a in Andon, where: a.operation_id == ^data.operation_id and is_nil(a.retried_at)
+    )
+  end
+
+  defp open_operation(data), do: from(o in Operation, where: o.id == ^data.operation_id)
 
   defp stop_agent(%{agent: nil}), do: :ok
 
@@ -191,32 +342,57 @@ defmodule Taiichi.Runs.Server do
     provider.stop(pid)
   catch
     kind, reason ->
-      Logger.error(
-        "Killing the Agent of Run #{data.run_id}, which could not be stopped: " <>
-          Exception.format(kind, reason, __STACKTRACE__)
-      )
+      # It may have just ended by itself.
+      if Process.alive?(pid) do
+        Logger.error(
+          "Killing the Agent of Run #{data.run_id}, which could not be stopped: " <>
+            Exception.format(kind, reason, __STACKTRACE__)
+        )
 
-      Process.exit(pid, :kill)
+        Process.exit(pid, :kill)
+      end
   end
 
-  defp build_request(%{worktree_path: nil}, _station, _name), do: {:error, :no_worktree}
+  # What a stopped Agent had reported, such as the session that a retry resumes.
+  defp take_last_events(%{agent: %{pid: pid}} = data) do
+    receive do
+      {:inference, ^pid, event} ->
+        handle_agent_event(event, data)
+        take_last_events(data)
+    after
+      0 -> :ok
+    end
+  end
 
-  defp build_request(data, station, name) do
+  defp build_request(%{worktree_path: nil}, _station, _name, _resume),
+    do: {:error, :no_worktree}
+
+  defp build_request(data, station, name, resume) do
     agent = data.definition.agents[name]
-    operations = Runs.get_run!(data.run_id).operations
-    rules = RepositoryRules.read(data.worktree_path)
 
-    with {:ok, task} <- get_task(data),
+    with {:ok, session_id, input} <- build_input(data, station, resume),
          {:ok, token} <- Runs.issue_operation_token(data.operation_id) do
       {:ok,
        %Inference.Request{
          worktree_path: data.worktree_path,
-         input: AgentInput.build(data.definition, station, task, operations, rules),
+         input: input,
+         resume: session_id,
          mcp_token: token,
          model: agent.model,
          tools: agent.tools
        }}
     end
+  end
+
+  # A resumed session already has everything but the message.
+  defp build_input(_data, _station, {session_id, message}), do: {:ok, session_id, message}
+
+  defp build_input(data, station, nil) do
+    operations = Runs.get_run!(data.run_id).operations
+    rules = RepositoryRules.read(data.worktree_path)
+
+    with {:ok, task} <- get_task(data),
+         do: {:ok, nil, AgentInput.build(data.definition, station, task, operations, rules)}
   end
 
   defp get_task(data) do
@@ -249,26 +425,28 @@ defmodule Taiichi.Runs.Server do
   defp check_finished(:normal, %{error?: false}), do: :ok
   defp check_finished(:normal, nil), do: {:error, :no_result}
   defp check_finished(:normal, result), do: {:error, {:agent_error, result.message}}
-  defp check_finished(reason, _result), do: {:error, {:agent_exit, reason}}
+
+  defp check_finished(reason, %{error?: true, message: message}),
+    do: {:error, {:agent_exit, reason, message}}
+
+  defp check_finished(reason, _result), do: {:error, {:agent_exit, reason, nil}}
+
+  # An Inspection needs the Artifact as much as a completion does.
+  defp check_draft(data, station) do
+    if Definition.artifact_required?(data.definition, station) and blank?(draft(data)),
+      do: {:error, :station_artifact_required},
+      else: :ok
+  end
 
   defp complete_with_draft(data, station, name) do
-    draft = Repo.get!(Operation, data.operation_id).draft
-    complete(data, station, {:agent, name}, %{"artifact" => draft})
+    complete(data, station, {:agent, name}, %{"artifact" => draft(data)})
   end
 
-  # The Operation stays open and the Run active, for a person to complete or scrap.
-  defp log_stopped(data, station, name, reason) do
-    Logger.error(
-      "Agent #{name} did not complete #{station} in Run #{data.run_id} " <>
-        "(Operation #{data.operation_id}): " <>
-        if(is_binary(reason), do: reason, else: inspect(reason))
-    )
-  end
+  defp draft(data), do: Repo.get!(Operation, data.operation_id).draft
 
   defp store_on_operation(data, changes) do
     persist(fn ->
-      {:ok,
-       Repo.update_all(from(o in Operation, where: o.id == ^data.operation_id), set: changes)}
+      {:ok, Repo.update_all(open_operation(data), set: changes)}
     end)
   end
 

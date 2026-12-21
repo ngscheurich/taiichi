@@ -289,6 +289,32 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     refute "--session-id" in recorded.args
   end
 
+  test "says so when the session to resume does not exist", context do
+    # What claude 2.1.353 does.
+    stub_claude(context.tmp_dir, """
+    echo "No conversation found with session ID: $1" >&2
+    exit 1
+    """)
+
+    agent = start(context.worktree, resume: Ecto.UUID.generate())
+    assert_receive {:EXIT, ^agent, {:shutdown, :session_not_found}}, 5000
+  end
+
+  test "describes its failures for a person" do
+    for {reason, texts} <- [
+          {{:claude_exit, {:status, 3}, "Overloaded"}, ["status 3", "Overloaded"]},
+          {{:claude_exit, {:signal, :sigkill, false}, ""}, ["signal sigkill"]},
+          {{:claude_exit, :noproc, ""}, ["noproc"]},
+          {{:mcp_not_connected, "failed"}, ["MCP", "failed"]},
+          {{:not_found, "claude"}, ["`claude`", "not found"]},
+          {{:not_started, "no such directory"}, ["no such directory"]},
+          {:session_not_found, ["session", "no longer"]}
+        ],
+        text <- texts do
+      assert ClaudeCode.describe_failure(reason) =~ text
+    end
+  end
+
   test "uses the login, not an API key that Taiichi happens to have", context do
     System.put_env("ANTHROPIC_API_KEY", "sk-test")
     on_exit(fn -> System.delete_env("ANTHROPIC_API_KEY") end)

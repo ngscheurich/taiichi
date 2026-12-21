@@ -115,7 +115,9 @@ defmodule Taiichi.RunsTest do
              description: "Put together an approach",
              dispositions: [],
              artifact_required: false,
-             rework: []
+             rework: [],
+             session_id: nil,
+             andon: nil
            }
   end
 
