@@ -35,11 +35,15 @@ defmodule TaiichiWeb.Layouts do
 
   def app(assigns) do
     ~H"""
-    <header class="navbar border-b border-base-300 px-4 sm:px-6 lg:px-8">
+    <header class="navbar flex-wrap border-b border-base-300 px-4 sm:px-6 lg:px-8">
       <div class="flex-1">
         <.link navigate={~p"/"} class="text-lg font-semibold tracking-tight">Taiichi</.link>
       </div>
-      <ul id="app-nav" class="menu menu-horizontal flex-none items-center gap-1 px-1">
+      <%!-- On a row of its own where one row is too narrow. --%>
+      <ul
+        id="app-nav"
+        class="menu menu-horizontal order-last w-full items-center px-0 sm:order-none sm:w-auto sm:flex-none sm:gap-1 sm:px-1"
+      >
         <%= if @current_scope do %>
           <li><.link navigate={~p"/projects"}>Projects</.link></li>
           <li><.link navigate={~p"/factories"}>Factories</.link></li>
