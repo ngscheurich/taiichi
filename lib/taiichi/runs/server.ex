@@ -10,7 +10,8 @@ defmodule Taiichi.Runs.Server do
 
   Arriving at an agent Station starts its Agent through the Inference provider,
   as a linked process. The Agent's clean exit completes the Operation with its
-  draft, unless the Station asks for an Inspection. Any other end is an Andon
+  draft, unless the Station asks for an Inspection: the Operation then stays open
+  (`hold_for_inspection/1`) until a person decides. Any other end is an Andon
   (`raise_andon/5`): the Operation stays open and the Run stopped until a person
   retries the Agent, completes the Operation or scraps the Run.
 
