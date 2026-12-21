@@ -1,6 +1,7 @@
 defmodule Taiichi.Runs.AndonTest do
   use Taiichi.DataCase
 
+  import ExUnit.CaptureLog
   import Taiichi.RunsFixtures
 
   alias Taiichi.{Factories, FakeInference, Runs}
@@ -57,6 +58,7 @@ defmodule Taiichi.Runs.AndonTest do
   @overloaded {:result, %{error?: true, cost_usd: 0.01, message: "Overloaded"}}
 
   for {name, events, draft, reason, cause} <- [
+        {"fails", [], "The plan", {:shutdown, :boom}, ":boom"},
         {"crashes", [], "The plan", {:badmatch, :oops}, "crashed: {:badmatch, :oops}"},
         {"reports an error", [@overloaded], "The plan", :normal, "Overloaded"},
         {"reports an error and fails", [@overloaded], nil, {:shutdown, :boom}, "Overloaded"},
@@ -69,14 +71,32 @@ defmodule Taiichi.Runs.AndonTest do
     test "an Agent that #{name} is an Andon with that cause", context do
       run = start_run(context)
       assert_receive {:agent_started, agent, request}
+      process = Runs.whereis(run.id)
       if context.draft, do: submit(request, context.draft)
-      Enum.each(context.events, &FakeInference.emit(agent, &1))
-      FakeInference.finish(agent, context.reason)
 
+      log =
+        capture_log(fn ->
+          Enum.each(context.events, &FakeInference.emit(agent, &1))
+          FakeInference.finish(agent, context.reason)
+        end)
+
+      assert log =~ context.cause
       assert andon(run).cause =~ context.cause
-      assert %{status: :active} = Runs.get_run!(run.id)
+      assert %{status: :active, operations: [%{completed_at: nil}]} = Runs.get_run!(run.id)
+      assert Runs.whereis(run.id) == process
       refute_received {:agent_started, _, _}
+      assert_person_completes(context, run)
     end
+  end
+
+  # Completes the Operation of the Station `plan`, in place of its Agent.
+  defp assert_person_completes(context, run) do
+    assert {:ok, "implement"} =
+             complete_open_operation(context.scope, run.id, %{"artifact" => "Mine"})
+
+    [plan, _implement] = Runs.get_run!(run.id).operations
+    assert plan.operator_id == context.scope.user.id
+    assert plan.operator_agent == nil
   end
 
   test "nobody acts on the worktree while something of an earlier Agent still runs", context do
@@ -184,17 +204,46 @@ defmodule Taiichi.Runs.AndonTest do
     refute_received {:agent_started, _, _}
   end
 
-  test "having no provider, or a provider that fails, is an Andon", context do
-    FakeInference.break(fn -> raise "no such program" end)
-    assert andon(start_run(context)).cause =~ "no such program"
-
-    FakeInference.break(fn -> {:error, :enoent} end)
-    assert andon(start_run(context)).cause =~ "enoent"
-
+  test "having no provider is an Andon", context do
     provider = Application.get_env(:taiichi, :inference_provider)
     on_exit(fn -> Application.put_env(:taiichi, :inference_provider, provider) end)
     Application.delete_env(:taiichi, :inference_provider)
-    assert andon(start_run(context)).cause =~ "No Inference provider"
+
+    assert_cannot_start(context, "No Inference provider")
+  end
+
+  test "a provider that raises is an Andon", context do
+    FakeInference.break(fn -> raise "no such program" end)
+    assert_cannot_start(context, "no such program")
+  end
+
+  test "a provider that returns an error is an Andon", context do
+    FakeInference.break(fn -> {:error, :enoent} end)
+    assert_cannot_start(context, "enoent")
+  end
+
+  test "a missing Task is an Andon", context do
+    File.rm!(Path.join(context.project.task_dir, "fix.md"))
+    assert_cannot_start(context, "file is missing")
+  end
+
+  defp assert_cannot_start(context, cause) do
+    log =
+      capture_log(fn ->
+        run = start_run(context)
+        # Answered only after the Run tried to start its Agent.
+        assert Runs.current_station(run.id) == {:ok, "plan"}
+        assert andon(run).cause =~ cause
+        assert %{status: :active, operations: [%{completed_at: nil}]} = Runs.get_run!(run.id)
+        assert_person_completes(context, run)
+
+        # The next Agent cannot start either.
+        assert Runs.current_station(run.id) == {:ok, "implement"}
+        assert andon(run).cause =~ cause
+      end)
+
+    assert log =~ cause
+    refute_received {:agent_started, _, _}
   end
 
   test "an Agent interrupted before it had a session is an Andon", context do
