@@ -333,6 +333,7 @@ defmodule TaiichiWeb.RunLive.Show do
       case Runs.scrap_run(socket.assigns.run.id) do
         {:ok, _} -> {:info, "Run scrapped"}
         {:error, :not_active} -> {:error, "This Run is not active"}
+        {:error, {:agent_left_running, _} = reason} -> {:error, error_message(reason)}
         {:error, _reason} -> {:error, "Could not scrap the Run. Try again."}
       end
 
@@ -670,6 +671,11 @@ defmodule TaiichiWeb.RunLive.Show do
 
   defp error_message(:no_session),
     do: "The Agent has no session to continue. Approve its work or take over."
+
+  defp error_message({:agent_left_running, pids}) do
+    "An earlier Agent, or something it started, still works in the worktree " <>
+      "(process #{Enum.join(pids, ", ")}). Try again once it has ended, or end it yourself."
+  end
 
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
   defp error_message(_reason), do: "Could not complete the Operation. Try again."

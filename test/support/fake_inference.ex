@@ -54,6 +54,15 @@ defmodule Taiichi.FakeInference do
   @impl Taiichi.Inference.Provider
   def stop(agent), do: GenServer.stop(agent, :normal)
 
+  @doc "Makes it look as if the process `pid`, or none if nil, outlived an earlier Agent."
+  def leave_running(pid) do
+    Application.put_env(:taiichi, :fake_left_running, List.wrap(pid))
+    ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:taiichi, :fake_left_running) end)
+  end
+
+  @impl Taiichi.Inference.Provider
+  def left_running(_worktree_path), do: Application.get_env(:taiichi, :fake_left_running, [])
+
   @impl Taiichi.Inference.Provider
   def describe_failure(reason), do: "The fake Agent failed: #{inspect(reason)}"
 

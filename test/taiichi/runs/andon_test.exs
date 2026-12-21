@@ -111,6 +111,30 @@ defmodule Taiichi.Runs.AndonTest do
     end
   end
 
+  test "nobody acts on the worktree while something of an earlier Agent still runs", context do
+    run = start(context)
+    assert_receive {:agent_started, agent, _request}
+    FakeInference.finish(agent, {:shutdown, :boom})
+    andon = andon(run)
+    FakeInference.leave_running("4242")
+
+    left_running = {:error, {:agent_left_running, ["4242"]}}
+    mine = %{"artifact" => "Mine"}
+    assert complete_open_operation(context.scope, run.id, mine) == left_running
+    assert Runs.scrap_run(run.id) == left_running
+    assert andon(run) == andon
+    assert File.dir?(run.worktree_path)
+
+    FakeInference.leave_running(nil)
+    assert complete_open_operation(context.scope, run.id, mine) == {:ok, "implement"}
+    assert_receive {:agent_started, _agent, _request}
+
+    # What the Agent could not be stopped from doing keeps its worktree.
+    FakeInference.leave_running("4242")
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert File.dir?(run.worktree_path)
+  end
+
   test "an Agent whose worktree git cannot commit is an Andon", context do
     run = start(context)
     assert_receive {:agent_started, agent, request}

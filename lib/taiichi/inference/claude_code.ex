@@ -6,6 +6,11 @@ defmodule Taiichi.Inference.ClaudeCode do
   A GenServer stands for the Agent. It runs `claude` through erlexec in a process
   group of its own, writes the input to its stdin and turns its stream-json
   output into `Taiichi.Inference.Provider` events.
+
+  `claude` runs each Bash command in a session of its own, outside that group. So
+  everything it starts inherits a variable (`@marker`) that names the worktree, by
+  which `left_running/1` finds what is left. A process that clears its environment
+  escapes this. Tested only on Linux.
   """
   @behaviour Taiichi.Inference.Provider
 
@@ -19,14 +24,16 @@ defmodule Taiichi.Inference.ClaudeCode do
   # Characters of stderr to report when `claude` fails.
   @kept_stderr 2000
 
+  @marker "TAIICHI_AGENT_OF"
+
   # Seconds between SIGTERM and SIGKILL. On SIGTERM `claude` ends its own Bash
-  # commands, which run outside its process group; killed, it leaves them behind.
+  # commands.
   @kill_timeout 10
 
-  # Milliseconds to wait for an earlier `claude` in the session to resume, and
-  # between looks. Longer than it takes one to be ended by @kill_timeout.
-  @session_wait 20_000
-  @session_poll 200
+  # Milliseconds to wait for an earlier `claude` in the worktree, and between
+  # looks. Longer than it takes one to be ended by @kill_timeout.
+  @wait 20_000
+  @poll 200
 
   @impl Taiichi.Inference.Provider
   def start_link(%Request{} = request), do: GenServer.start_link(__MODULE__, {request, self()})
@@ -35,14 +42,19 @@ defmodule Taiichi.Inference.ClaudeCode do
   def stop(agent), do: GenServer.stop(agent, :normal, :infinity)
 
   @impl Taiichi.Inference.Provider
+  def left_running(worktree_path), do: find_processes([mark(worktree_path)])
+
+  @impl Taiichi.Inference.Provider
   def describe_failure({:not_found, name}), do: "The program `#{name}` was not found."
   def describe_failure({:not_started, reason}), do: "claude did not start: #{inspect(reason)}"
 
   def describe_failure({:mcp_not_connected, status}),
     do: "claude could not connect to Taiichi's MCP endpoint (#{status})."
 
-  def describe_failure(:session_in_use),
-    do: "Another claude process is still working in the Agent's session."
+  def describe_failure({:worktree_in_use, pids}) do
+    "An earlier claude, or something it started, is still working in the worktree " <>
+      "(process #{Enum.join(pids, ", ")}). Retry once it has ended, or end it yourself."
+  end
 
   def describe_failure(:session_not_found), do: "claude no longer has the Agent's session."
 
@@ -65,6 +77,7 @@ defmodule Taiichi.Inference.ClaudeCode do
 
     state = %{
       owner: owner,
+      worktree_path: request.worktree_path,
       resume?: request.resume != nil,
       os_process: nil,
       os_pid: nil,
@@ -84,7 +97,7 @@ defmodule Taiichi.Inference.ClaudeCode do
 
     case System.find_executable(name) do
       nil -> {:stop, {:shutdown, {:not_found, name}}, state}
-      executable -> launch_alone(executable, request, state, now() + session_wait())
+      executable -> launch_alone(executable, request, state, now() + wait())
     end
   end
 
@@ -122,34 +135,64 @@ defmodule Taiichi.Inference.ClaudeCode do
   @impl GenServer
   def terminate(_reason, state) do
     if state.os_pid && !state.group_gone?, do: stop_claude(state.os_pid)
+    if state.os_pid, do: kill_left_running(state.worktree_path)
     remove_mcp_config(state)
   end
 
   # When Taiichi or a Run's process dies, its `claude` ends a little later. Two in
-  # one session would work in the same worktree and mix up their conversation.
+  # one worktree would mix up their work, and in one session also their conversation.
   defp launch_alone(executable, request, state, deadline) do
-    cond do
-      is_nil(request.resume) or not session_in_use?(request.resume) ->
+    case find_processes([mark(request.worktree_path) | in_session(request.resume)]) do
+      [] ->
         launch(executable, request, state)
 
-      now() >= deadline ->
-        {:stop, {:shutdown, :session_in_use}, state}
-
-      true ->
-        message = {:launch_alone, executable, request, deadline}
-        Process.send_after(self(), message, @session_poll)
-        {:noreply, state}
+      pids ->
+        if now() >= deadline do
+          {:stop, {:shutdown, {:worktree_in_use, pids}}, state}
+        else
+          message = {:launch_alone, executable, request, deadline}
+          Process.send_after(self(), message, @poll)
+          {:noreply, state}
+        end
     end
   end
 
-  # Session ids are unique, so the arguments of a process identify it, also one
-  # that an earlier Taiichi started.
-  defp session_in_use?(session_id) do
-    {processes, 0} = System.cmd("ps", ~w(-A -ww -o args=))
-    String.contains?(processes, ["--session-id #{session_id}", "--resume #{session_id}"])
+  # Of a person who has opened the session, which no mark shows.
+  defp in_session(nil), do: []
+  defp in_session(session_id), do: ["--session-id #{session_id}", "--resume #{session_id}"]
+
+  defp mark(worktree_path), do: "#{@marker}=#{worktree_id(worktree_path)}"
+
+  # `ps` shows an environment as one line, in which a path would have no clear end.
+  defp worktree_id(path),
+    do: :crypto.hash(:sha256, path) |> Base.encode16(case: :lower) |> binary_part(0, 32)
+
+  # The ids of the processes with one of `texts` in their arguments or environment.
+  defp find_processes(texts) do
+    {processes, 0} = System.cmd("ps", ~w(axeww -o pid=,args=))
+
+    for line <- String.split(processes, "\n"),
+        String.contains?(line, texts),
+        do: line |> String.split(" ", trim: true) |> hd()
   end
 
-  defp session_wait, do: Application.get_env(:taiichi, :claude_session_wait, @session_wait)
+  # Again and again, as one of them may just have started another.
+  defp kill_left_running(worktree_path, tries \\ 20) do
+    case left_running(worktree_path) do
+      [] ->
+        :ok
+
+      pids when tries == 0 ->
+        Logger.error("Could not end what claude left running: process #{Enum.join(pids, ", ")}")
+
+      pids ->
+        System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true)
+        Process.sleep(50)
+        kill_left_running(worktree_path, tries - 1)
+    end
+  end
+
+  defp wait, do: Application.get_env(:taiichi, :claude_wait, @wait)
 
   defp now, do: System.monotonic_time(:millisecond)
 
@@ -168,12 +211,13 @@ defmodule Taiichi.Inference.ClaudeCode do
       {:kill_timeout, @kill_timeout},
       {:cd, request.worktree_path},
       # Either of the first two would replace the login and bill an API account. The
-      # last is a secret that the Agent has no use for.
+      # third is a secret that the Agent has no use for.
       {:env,
        [
          {"ANTHROPIC_API_KEY", false},
          {"ANTHROPIC_AUTH_TOKEN", false},
-         {"TAIICHI_SLACK_WEBHOOK_URL", false}
+         {"TAIICHI_SLACK_WEBHOOK_URL", false},
+         {@marker, worktree_id(request.worktree_path)}
        ]}
     ]
 

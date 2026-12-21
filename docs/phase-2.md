@@ -110,11 +110,11 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 ## Engine
 
-- Each running **Agent** is an OS process supervised from the **Run**'s process, started with [erlexec](https://hex.pm/packages/erlexec) in its own process group so its children die with it.
+- Each running **Agent** is an OS process supervised from the **Run**'s process, started with [erlexec](https://hex.pm/packages/erlexec) in its own process group so its children die with it. `claude` runs Bash commands outside that group, so Taiichi also marks everything an **Agent** starts with an environment variable, and ends whatever still carries the mark when the **Agent** ends.
+- An **Agent** starts, resumed or fresh, only once nothing an earlier **Agent** started is left in the worktree. After 20 seconds of waiting it is an **Andon** that names the process. Meanwhile a person cannot complete the **Operation**, nor scrap a **Run** that has no **Agent** at work.
 - On boot, an **Operation** whose **Agent** was running resumes its session automatically. If the resume fails, it is an **Andon**.
   - The **Agent** gets a new token and a message saying that it was interrupted. Its draft is kept.
   - It is an **Andon** without a resume when no session was stored, because Taiichi cannot tell what the **Agent** had done, or when the **Operation** was already resumed twice since a person last retried it, so that an **Agent** that takes Taiichi down does not do so for ever.
-  - A resume waits until the earlier Agent process is gone, so that two never work in one worktree.
   - All interrupted **Agents** resume at once. Each `claude` took up to 170 MB in a smoke test.
 - Each **Operation** stores its **Agent**'s session id, its activity (messages, tool calls, denials) and the cost reported at the end. The **Run** view streams the activity live.
 
@@ -141,6 +141,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 ## Risks
 
 - **No sandbox.** The Sandbox provider arrives in Phase 3. Until then, an **Agent** with `Bash` can reach anything the user running Taiichi can, beyond its worktree. Phase 2 relies on `tools` and Claude Code's own permission checks.
+- **Leftover processes.** A command that clears its environment loses Taiichi's mark, so it can outlive its **Agent** unseen. When Taiichi itself is killed, it does not end what `claude` leaves behind: it only refuses to work beside it. Finding marked processes is tested only on Linux.
 
 ## Deferred
 

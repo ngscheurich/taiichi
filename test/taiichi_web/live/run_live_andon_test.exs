@@ -128,6 +128,18 @@ defmodule TaiichiWeb.RunLiveAndonTest do
     assert hd(Runs.get_run!(run.id).operations).operator_id == user.id
   end
 
+  test "says which process keeps the Operation from being completed or scrapped", context do
+    %{view: view} = context
+    stop_with_session(context)
+    FakeInference.leave_running("4242")
+
+    view |> form("#complete-operation-form", operation: %{artifact: "Mine"}) |> render_submit()
+    assert has_element?(view, "#flash-error", "4242")
+    click(view, "#scrap-stopped-run")
+    assert has_element?(view, "#flash-error", "4242")
+    assert has_element?(view, "#andon")
+  end
+
   test "scraps the stopped Run", context do
     %{view: view} = context
     stop_with_session(context)

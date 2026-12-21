@@ -353,15 +353,53 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
     refute File.exists?(Path.join(context.worktree, "overlap"))
   end
 
-  test "gives up on a session that another claude keeps using", context do
+  test "gives up while an earlier claude keeps working, also for a fresh session", context do
     {_earlier, session_id} = start_working(context)
-    Application.put_env(:taiichi, :claude_session_wait, 300)
-    on_exit(fn -> Application.delete_env(:taiichi, :claude_session_wait) end)
+    Application.put_env(:taiichi, :claude_wait, 300)
+    on_exit(fn -> Application.delete_env(:taiichi, :claude_wait) end)
+    # The shell, and at times its `sleep`.
+    [pid | _] = ClaudeCode.left_running(context.worktree)
 
-    resumed = start(context.worktree, resume: session_id)
+    for resume <- [session_id, nil] do
+      later = start(context.worktree, resume: resume)
+      assert_receive {:EXIT, ^later, {:shutdown, {:worktree_in_use, [^pid | _]}}}, 5000
+    end
 
-    assert_receive {:EXIT, ^resumed, {:shutdown, :session_in_use}}, 5000
     refute File.exists?(Path.join(context.worktree, "overlap"))
+    assert pid in ClaudeCode.left_running(context.worktree)
+    assert ClaudeCode.left_running(context.worktree <> "0") == []
+  end
+
+  test "a fresh session waits until the claude before it has ended", context do
+    {earlier, _session_id} = start_working(context)
+
+    fresh = start(context.worktree)
+    refute_receive {:inference, ^fresh, {:session, _}}, 700
+    File.touch!(Path.join(context.worktree, "release"))
+
+    assert_receive {:EXIT, ^earlier, :normal}, 5000
+    assert_receive {:inference, ^fresh, {:session, _}}, 5000
+    assert_receive {:EXIT, ^fresh, :normal}, 5000
+  end
+
+  # As claude runs a Bash command: in a session of its own.
+  @detached """
+  setsid sleep 300 &
+  echo $! > pids
+  echo '#{@connected}'
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working"}]}}'
+  """
+
+  for {how, last} <- [{"is killed", "kill -KILL $$"}, {"finishes", "echo '#{@result}'"}] do
+    test "a command outside claude's process group ends when claude #{how}", context do
+      stub_claude(context.tmp_dir, @detached <> unquote(last))
+      agent = start(context.worktree)
+      assert_receive {:EXIT, ^agent, _reason}, 5000
+
+      pid = context.worktree |> Path.join("pids") |> File.read!() |> String.trim()
+      refute os_alive?(pid)
+      assert ClaudeCode.left_running(context.worktree) == []
+    end
   end
 
   test "describes its failures for a person" do
@@ -373,7 +411,7 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
           {{:not_found, "claude"}, ["`claude`", "not found"]},
           {{:not_started, "no such directory"}, ["no such directory"]},
           {:session_not_found, ["session", "no longer"]},
-          {:session_in_use, ["session", "still working"]}
+          {{:worktree_in_use, ["12", "34"]}, ["still working", "12, 34"]}
         ],
         text <- texts do
       assert ClaudeCode.describe_failure(reason) =~ text

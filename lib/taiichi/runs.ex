@@ -202,7 +202,8 @@ defmodule Taiichi.Runs do
   @doc """
   Scraps an active Run. Its process persists the new status, stops a running
   Agent, removes the worktree (discarding uncommitted changes, keeping the branch), replies, then
-  stops. Returns `{:error, :not_active}` when the Run has no process.
+  stops. Returns `{:error, {:agent_left_running, os_pids}}` while something of an
+  earlier Agent still runs, and `{:error, :not_active}` when the Run has no process.
   """
   def scrap_run(run_id), do: call(run_id, :scrap)
 
@@ -251,7 +252,8 @@ defmodule Taiichi.Runs do
   `{:error, :stale_operation}` when `operation_id` is no longer the open Operation, and
   `{:error, :agent_running}` while an Agent works on it. Returns
   `{:error, :inspection_waiting}` when its Agent's work waits for an Inspection, which
-  `decide_inspection/4` decides.
+  `decide_inspection/4` decides, and `{:error, {:agent_left_running, os_pids}}` while
+  something of an earlier Agent may still write to the worktree.
   `params` may carry `"artifact"` (Markdown; blank means none) and
   `"disposition"`, which a Station with several successors requires
   (`:disposition_required`, `:unknown_disposition`); a Rework Disposition also

@@ -129,9 +129,11 @@ defmodule Taiichi.Runs.Server do
     # An Inspection is decided by its id, so that a page which does not show it
     # cannot complete the Operation past it.
     result =
-      if waiting_inspection(data),
-        do: {:error, :inspection_waiting},
-        else: complete(data, station, operator, params)
+      if waiting_inspection(data) do
+        {:error, :inspection_waiting}
+      else
+        with :ok <- check_left_running(data), do: complete(data, station, operator, params)
+      end
 
     case result do
       {:ok, next, transition} -> reply(transition, {:reply, from, {:ok, next}})
@@ -217,13 +219,21 @@ defmodule Taiichi.Runs.Server do
       Run |> Repo.get!(data.run_id) |> Ecto.Changeset.change(status: :scrapped) |> Repo.update()
     end
 
-    case persist(scrap) do
-      {:ok, run} ->
-        stop_agent(data)
-        remove_worktree(data)
-        Runs.broadcast(data.run_id, :run_changed)
-        {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+    with :ok <- check_left_running(data),
+         {:ok, run} <- persist(scrap) do
+      stop_agent(data)
+      # Stopping an Agent may fail, and it may still have waited for an earlier one.
+      case check_left_running(%{data | agent: nil}) do
+        :ok ->
+          remove_worktree(data)
 
+        {:error, reason} ->
+          Logger.error("Keeping the worktree of Run #{data.run_id}: #{inspect(reason)}")
+      end
+
+      Runs.broadcast(data.run_id, :run_changed)
+      {:stop_and_reply, :normal, [{:reply, from, {:ok, run}}]}
+    else
       {:error, reason} ->
         {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
     end
@@ -299,10 +309,24 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp complete_inspected(data, station, operator, params, decided) do
-    with {:ok, next, transition} <-
-           complete(data, station, operator, params, decided),
+    with :ok <- check_left_running(data),
+         {:ok, next, transition} <- complete(data, station, operator, params, decided),
          do: {:ok, {:ok, next}, transition}
   end
+
+  # A person must not commit or remove a worktree that something of an earlier Agent,
+  # such as one from before a crash, may still write to.
+  defp check_left_running(%{agent: nil, worktree_path: path} = data)
+       when path != nil and data.definition.agents != %{} do
+    with {:ok, provider} <- Inference.fetch_provider(),
+         [_ | _] = pids <- provider.left_running(path) do
+      {:error, {:agent_left_running, pids}}
+    else
+      _none -> :ok
+    end
+  end
+
+  defp check_left_running(_data), do: :ok
 
   defp waiting_inspection(data) do
     Repo.one(

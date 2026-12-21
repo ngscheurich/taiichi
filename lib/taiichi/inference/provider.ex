@@ -13,10 +13,11 @@ defmodule Taiichi.Inference.Provider do
   `{:shutdown, :session_not_found}` when the session in `Request.resume` does not
   exist, so that nobody is offered to resume it again.
 
-  When the caller dies, so must the Agent and everything it started. That may take
-  a moment, and the Run may already be resuming the session: a provider given a
-  `Request.resume` must not start the Agent until nothing else works in that
-  session, not even something an earlier Taiichi started.
+  Nothing the Agent started may outlive it, however it ends. When the caller dies,
+  so must the Agent and everything it started. That may take a moment, and the Run
+  may already be starting the next one: a provider must not start an Agent until
+  nothing an earlier one started works in that worktree, nor anything else in the
+  session to resume, not even something from an earlier Taiichi.
   """
 
   alias Taiichi.Inference.Request
@@ -46,6 +47,12 @@ defmodule Taiichi.Inference.Provider do
   process then ends, whatever its reason; the caller knows it asked.
   """
   @callback stop(pid()) :: :ok
+
+  @doc """
+  The ids of the operating system's processes that Agents started in the worktree
+  and that still run, for a person to read. Called while no Agent should be left.
+  """
+  @callback left_running(worktree_path :: String.t()) :: [String.t()]
 
   @doc """
   Says for a person what the provider's own failure means: the `reason` in an

@@ -182,6 +182,16 @@ defmodule Taiichi.Runs.InspectionTest do
     assert inspection(context.run) == waiting
   end
 
+  test "nothing is approved while something of the Agent still runs", context do
+    waiting = finish(context)
+    FakeInference.leave_running("4242")
+
+    for decision <- [:approve, {:take_over, %{"artifact" => "Mine"}}],
+        do: assert({:error, {:agent_left_running, _}} = decide(context, waiting, decision))
+
+    assert inspection(context.run) == waiting
+  end
+
   test "taking over records the person as Operator", context do
     %{run: run, user: user, scope: scope} = context
     waiting = finish(context)
