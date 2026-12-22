@@ -36,6 +36,43 @@ defmodule TaiichiWeb.RunLive.Show do
         </:actions>
       </.header>
 
+      <dl
+        :if={@run.worktree_path}
+        id="run-location"
+        class="-mt-2 mb-6 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm"
+      >
+        <dt class="opacity-60">Branch</dt>
+        <dd class="min-w-0">
+          <code id="run-branch" class="select-all break-all font-mono text-xs">{Worktree.branch(
+            @run.id
+          )}</code>
+          <span :if={@project.repo_dir} class="opacity-60">in</span>
+          <code
+            :if={@project.repo_dir}
+            id="run-repo"
+            class="select-all break-all font-mono text-xs"
+          >{@project.repo_dir}</code>
+        </dd>
+        <dt class="opacity-60">Worktree</dt>
+        <dd class="min-w-0">
+          <%= cond do %>
+            <% @run.status in [:starting, :active] or @worktree_on_disk? -> %>
+              <code id="run-worktree-path" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
+              <span
+                :if={@run.status in [:completed, :scrapped]}
+                id="run-worktree-left"
+                class="opacity-60"
+              >
+                · left on disk after the Run ended
+              </span>
+            <% true -> %>
+              <span id="run-worktree-removed" class="opacity-60">
+                Removed when the Run ended. The branch keeps its commits.
+              </span>
+          <% end %>
+        </dd>
+      </dl>
+
       <div
         :if={@task == {:error, :not_found}}
         id="task-missing"
@@ -55,12 +92,6 @@ defmodule TaiichiWeb.RunLive.Show do
         <h2 id="run-station" class="mt-1 font-mono text-xl font-semibold">{@current.station}</h2>
         <p :if={@current.description} id="run-station-description" class="mt-2 text-sm">
           {@current.description}
-        </p>
-        <p :if={@run.worktree_path} class="mt-3 text-sm">
-          Branch
-          <code id="run-branch" class="select-all break-all font-mono text-xs">{Worktree.branch(
-            @run.id
-          )}</code>
         </p>
         <p
           :if={@run.status == :active && @run.worktree_path && is_nil(@current.agent)}
@@ -779,6 +810,8 @@ defmodule TaiichiWeb.RunLive.Show do
     socket
     |> assign(
       run: run,
+      # The Server removes a worktree before it says that the Run ended.
+      worktree_on_disk?: is_binary(run.worktree_path) and File.dir?(run.worktree_path),
       agent_running?: agent_running?,
       current: current,
       form: form,

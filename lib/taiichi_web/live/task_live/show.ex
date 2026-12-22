@@ -2,6 +2,7 @@ defmodule TaiichiWeb.TaskLive.Show do
   use TaiichiWeb, :live_view
 
   alias Taiichi.{Factories, Projects, Runs, Tasks}
+  alias Taiichi.Runs.Worktree
 
   @impl true
   def render(assigns) do
@@ -76,6 +77,9 @@ defmodule TaiichiWeb.TaskLive.Show do
                 <span class="opacity-70">· {run.factory_version.factory.name}</span>
                 <span class="run-started block text-xs opacity-60">
                   Started {Calendar.strftime(run.inserted_at, "%Y-%m-%d %H:%M UTC")}
+                  <span :if={run.worktree_path}>
+                    · <code data-run-branch class="font-mono">{Worktree.branch(run.id)}</code>
+                  </span>
                 </span>
               </span>
               <span class="flex items-center gap-3 text-sm">

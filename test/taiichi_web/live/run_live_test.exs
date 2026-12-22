@@ -355,6 +355,41 @@ defmodule TaiichiWeb.RunLiveTest do
       refute has_element?(view, "#run-worktree")
     end
 
+    test "names the branch, its repository and the worktree, and says when it is removed", %{
+      conn: conn,
+      project: project,
+      mixed: mixed,
+      scope: scope,
+      tmp_dir: dir
+    } do
+      repo_dir = Taiichi.DataCase.git_repo_fixture(dir)
+      {:ok, project} = Projects.update_project(project, %{repo_dir: repo_dir})
+
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", mixed)
+      branch = "taiichi/run-#{run.id}"
+
+      {:ok, task_view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+      assert has_element?(task_view, "#runs-#{run.id} [data-run-branch]", branch)
+
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      assert has_element?(view, "#run-location #run-branch", branch)
+      assert has_element?(view, "#run-location #run-repo", repo_dir)
+      assert has_element?(view, "#run-location #run-worktree-path", run.worktree_path)
+
+      view |> element("#scrap-run") |> render_click()
+      assert has_element?(view, "#run-status", "scrapped")
+      assert has_element?(view, "#run-location #run-branch", branch)
+      assert has_element?(view, "#run-worktree-removed")
+      refute has_element?(view, "#run-worktree-path")
+
+      # A worktree that outlives its Run, as when git cannot remove it.
+      File.mkdir_p!(run.worktree_path)
+      on_exit(fn -> File.rm_rf(run.worktree_path) end)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      assert has_element?(view, "#run-location #run-worktree-path", run.worktree_path)
+      assert has_element?(view, "#run-worktree-left")
+    end
+
     test "names the Agent as Operator", %{
       conn: conn,
       project: project,
