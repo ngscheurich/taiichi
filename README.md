@@ -7,7 +7,7 @@ To start your Phoenix server:
 
 The `erlexec` dependency is compiled from source, so building needs `make` and a C++ compiler, such as `g++`. If the app stops at boot with `port_exited_with_status`, rebuild it with `mix deps.compile erlexec --force`.
 
-Agents run as `claude` processes. Install [Claude Code](https://claude.com/claude-code) and log in as the user running Taiichi.
+Agents run as `claude` processes. Install [Claude Code](https://claude.com/claude-code) and log in as the user running Taiichi. Taiichi looks for `claude` on its own PATH, which it gets when it starts, so restart it after you install `claude` or change the PATH. A service manager such as systemd does not read your shell's profile: set `TAIICHI_CLAUDE_EXECUTABLE` to the full path of `claude` instead. When the variable is unset or blank, Taiichi looks for `claude` on the PATH.
 
 To be notified in Slack, set `TAIICHI_SLACK_WEBHOOK_URL` to the URL of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) before you start Taiichi. It posts a message when a Run arrives at a Station performed by a person, an Inspection is waiting, an Andon stops a Run, or a Run completes. When the variable is unset or blank, notifications are off. The URL is a secret: anyone who has it can post to the channel.
 

@@ -126,7 +126,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 ## Providers
 
-- **Inference** (new): Claude Code, driven by `claude -p` with stream-json input and output over erlexec, using the subscription login. A behaviour leaves room for other providers, including any that speak ACP.
+- **Inference** (new): Claude Code, driven by `claude -p` with stream-json input and output over erlexec, using the subscription login. `TAIICHI_CLAUDE_EXECUTABLE` names the `claude` program when the server's PATH lacks it. A behaviour leaves room for other providers, including any that speak ACP.
 - **Review**: the Local provider gains **Inspection**.
 - **Notification** (new): Slack, through one incoming-webhook URL read from an environment variable. There is still no provider settings UI. It notifies when:
   - a **Run** arrives at a person-run **Station**;
