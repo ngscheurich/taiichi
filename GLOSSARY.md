@@ -1,6 +1,6 @@
 # Taiichi
 
-Taiichi assembles and runs software factories: configurable workflows that move units of software work through steps such as planning, implementation and review, performed by humans, agents or both. Its vocabulary borrows from the Toyota Production System and the manufacturing shop floor.
+Taiichi assembles and runs software factories: configurable workflows that move units of software work through steps such as planning, implementation, and review, performed by humans, agents, or both. Its vocabulary borrows from the Toyota Production System and the manufacturing shop floor.
 
 ## Factories
 
@@ -21,7 +21,7 @@ One point in a **Factory** where an **Operation** is performed, naming the **Sta
 _Avoid_: Node, state, stage, step, primitive, gate
 
 **Disposition**:
-The labelled decision that selects which **Station** follows when a **Station** has more than one successor, such as `approved` or `rejected`.
+The labeled decision that selects which **Station** follows when a **Station** has more than one successor, such as `approved` or `rejected`.
 _Avoid_: Outcome, decision, verdict
 
 **Rework**:
@@ -40,7 +40,7 @@ _Avoid_: Execution, job, instance, work order, process
 
 **Scrapped**:
 The end of a **Run** that an **Operator** gave up on before it reached a **Final Station**.
-_Avoid_: Abandoned, cancelled
+_Avoid_: Abandoned, canceled
 
 **Operation**:
 The work an **Operator** performs on a **Task** at one **Station** during a **Run**, from arriving at the **Station** to completing it. A **Station** returned to through **Rework** gets a new **Operation**. In the Toyota Production System, a process is the flow of the product and an operation is the work done on it.

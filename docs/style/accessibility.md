@@ -2,13 +2,13 @@
 
 > How everything Taiichi shows or sends to people stays usable for everyone who reads it.
 
-Most of what Taiichi says to people is on its web pages: the Factory editor, the Project and Task pages, and the Run view with its Activity, Andons, Inspections and Artifacts. People also read the flashes and error messages on those pages, the Notifications Taiichi posts to Slack, and the login emails. This guide treats accessibility as part of designing each of those, not a pass at the end.
+Most of what Taiichi says to people is on its web pages: the Factory editor, the Project and Task pages, and the Run view with its Activity, Andons, Inspections, and Artifacts. People also read the flashes and error messages on those pages, the Notifications Taiichi posts to Slack, and the login emails. This guide treats accessibility as part of designing each of those, not a pass at the end.
 
-One rule underlies the rest: **no piece of meaning travels only on a channel some readers can't perceive**, whether that is color, faintness, position, an icon or motion. Three groups of readers make that concrete. Each is let down in a different way:
+One rule underlies the rest: **no piece of meaning travels only on a channel some readers can't perceive**, whether that is color, faintness, position, an icon, or motion. Three groups of readers make that concrete. Each is let down in a different way:
 
 - **People with low vision or color vision deficiency** can see the page but can't rely on color or fine contrast. Color vision deficiency affects about 1 in 12 men ([National Eye Institute](https://www.nei.nih.gov/learn-about-eye-health/eye-conditions-and-diseases/color-blindness)).
-- **Screen reader and braille display users** move through the page by its structure: headings, landmarks, links, form labels and live regions. They perceive neither color nor visual layout.
-- **Keyboard users** reach everything with Tab, Enter, Space and the arrow keys, and need to see where focus is.
+- **Screen reader and braille display users** move through the page by its structure: headings, landmarks, links, form labels, and live regions. They perceive neither color nor visual layout.
+- **Keyboard users** reach everything with Tab, Enter, Space, and the arrow keys, and need to see where focus is.
 
 ## The standard: WCAG 2.2, Level AA
 
@@ -34,11 +34,11 @@ The W3C advises against requiring all of Level AAA for a whole site, because som
 
 *WCAG 1.4.1, 1.4.3, 1.4.11.*
 
-- **Every styled state also has a word that carries its meaning alone.** Color only makes it quicker to spot. A Run's badge reads `active`, `completed` or `scrapped`, and the color follows the word. An Operation's disposition badge says the disposition. A red badge with no text, or a colored dot, is not enough.
+- **Every styled state also has a word that carries its meaning alone.** Color only makes it quicker to spot. A Run's badge reads `active`, `completed`, or `scrapped`, and the color follows the word. An Operation's disposition badge says the disposition. A red badge with no text, or a colored dot, is not enough.
 - **For a screen reader, a color is not hard to tell apart: it isn't there at all.** A class such as `badge-error` reaches nobody who can't see it.
-- **Red against green is never the only difference** between two states. Use different words, icons or positions as well.
-- **Use daisyUI's semantic colors** (`base-content`, `primary`, `success`, `warning`, `error` and the rest), never fixed hex values. `assets/css/app.css` defines them for both the light and the dark theme, so a page works in either without extra work. A new color goes into both themes, and its text keeps at least a 4.5:1 contrast ratio against its background in each ([WCAG 2.2, 1.4.3](https://www.w3.org/TR/WCAG22/#contrast-minimum)).
-- **Controls and states need contrast too.** A button's border, a form field's edge, a focus ring and an icon that is the only sign of a state keep at least 3:1 against what is next to them ([WCAG 2.2, 1.4.11](https://www.w3.org/TR/WCAG22/#non-text-contrast)).
+- **Red against green is never the only difference** between two states. Use different words, icons, or positions as well.
+- **Use daisyUI's semantic colors** (`base-content`, `primary`, `success`, `warning`, `error`, and the rest), never fixed hex values. `assets/css/app.css` defines them for both the light and the dark theme, so a page works in either without extra work. A new color goes into both themes, and its text keeps at least a 4.5:1 contrast ratio against its background in each ([WCAG 2.2, 1.4.3](https://www.w3.org/TR/WCAG22/#contrast-minimum)).
+- **Controls and states need contrast too.** A button's border, a form field's edge, a focus ring, and an icon that is the only sign of a state keep at least 3:1 against what is next to them ([WCAG 2.2, 1.4.11](https://www.w3.org/TR/WCAG22/#non-text-contrast)).
 - **Faint text lowers contrast.** The pages dim secondary text with `opacity-60` or `opacity-70`. Use it only on text that is already secondary, such as a timestamp beside what it dates or a label above a value. Faintness itself must never be what tells the reader something matters less or is disabled. Unverified: whether every dimmed text in the current pages meets 4.5:1 in both themes. Check a new one before relying on it.
 
 ## Structure the page so it can be read in order
@@ -85,7 +85,7 @@ LiveView changes a page while the reader is on it. A sighted reader sees the cha
 ## What Taiichi writes for people elsewhere
 
 - **An error message says what happened and what to do, in words.** An Andon names the cause, such as "The program `claude` was not found." A flash names what failed. No message depends on its styling to make sense.
-- **Slack Notifications carry their meaning in text**: the event, the Task and the Project, in plain words, with Slack's formatting turned off. Don't add an emoji or a colored attachment as the only sign of what happened.
+- **Slack Notifications carry their meaning in text**: the event, the Task, and the Project, in plain words, with Slack's formatting turned off. Don't add an emoji or a colored attachment as the only sign of what happened.
 - **An email reads correctly as plain text.** Its meaning is in its words, not in its layout or images.
 
 ## Where this is enforced

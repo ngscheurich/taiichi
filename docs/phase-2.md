@@ -51,7 +51,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 
 ## Factories
 
-- A definition gains a top-level `agents` section beside `routing`. Each **Agent** accepts `description`, `prompt`, `model` and `tools`; any other key is an error.
+- A definition gains a top-level `agents` section beside `routing`. Each **Agent** accepts `description`, `prompt`, `model`, and `tools`; any other key is an error.
 - A **Station** gains `agent`, which must name a defined **Agent**. A **Station** without one is performed by a person.
 - `agent` on a **Station** without a successor is an error, because reaching a **Final Station** completes the **Run**. So is `agent` on one with several successors. **Agents** choosing a **Disposition** is deferred to [#11](https://github.com/ngscheurich/taiichi/issues/11).
 - A **Station** gains `inspection: required`, valid only alongside `agent`. It is independent of `artifact`, so an **Inspection** may cover only a diff.
@@ -63,7 +63,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 - A **Project** gains an optional `repo_dir`, a local git checkout. Starting a **Run** on a **Factory** with **Agents** is refused when the **Project** has none.
 - A **Run** gets its own git worktree when it starts, from `repo_dir`'s current `HEAD`, on branch `taiichi/run-<id>`. When the **Run** completes or is scrapped, the worktree is removed and the branch is kept. Taiichi never merges.
 - Until its worktree is made, a **Run** is `starting`. On boot Taiichi deletes a **Run** that a crash left so, and removes the worktrees that a crash left behind as their **Runs** ended.
-- Taiichi commits everything in the worktree when each **Operation** completes, with a message naming the **Run**, **Station** and **Operator**. **Agents** may also commit mid-**Operation** if their `tools` allow it.
+- Taiichi commits everything in the worktree when each **Operation** completes, with a message naming the **Run**, **Station**, and **Operator**. **Agents** may also commit mid-**Operation** if their `tools` allow it.
   - Commits must be on the **Run**'s branch. When the worktree has left it, the **Operation** does not complete: an **Agent**'s is an **Andon**, a person's an error, and both say how to go back. The **Run** cannot be scrapped either while commits outside its branch would be lost with the worktree.
   - The repository's hooks run, and commits are signed if git is set up so, but nothing can answer a question that either asks.
   - The **Run** can be viewed and scrapped while they run, and an **Agent**'s commit stopped. The page that a person completed an **Operation** from waits for the commit; another tab, or a reload, does not.
@@ -141,7 +141,7 @@ Phase 1's rule that Taiichi does not touch the code repository no longer holds: 
 2. Run:
    - the branch, which holds the result once the **Run** has completed;
    - live **Agent** activity, with **Stop**;
-   - the **Inspection** panel, showing the draft, the diff and its actions;
+   - the **Inspection** panel, showing the draft, the diff, and its actions;
    - the **Andon** panel, showing its cause and actions;
    - the worktree path at person-run **Stations**.
 

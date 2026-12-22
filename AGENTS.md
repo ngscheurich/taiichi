@@ -14,7 +14,7 @@ Issues live in this repo's GitHub Issues, managed with the `gh` CLI. See `docs/a
 
 ### Triage labels
 
-The default label vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` and `wontfix`. See `docs/agents/triage-labels.md`.
+The default label vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `wontfix`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
