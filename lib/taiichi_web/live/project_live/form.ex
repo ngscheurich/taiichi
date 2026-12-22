@@ -9,7 +9,7 @@ defmodule TaiichiWeb.ProjectLive.Form do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <.header>
-        New Project
+        {@page_title}
         <:subtitle>Tasks are read from Markdown files in the Task directory.</:subtitle>
       </.header>
 
@@ -20,6 +20,13 @@ defmodule TaiichiWeb.ProjectLive.Form do
           type="text"
           label="Task directory"
           placeholder="/path/to/tasks"
+          class="w-full input font-mono"
+        />
+        <.input
+          field={@form[:repo_dir]}
+          type="text"
+          label="Repository directory (optional)"
+          placeholder="/path/to/git/checkout"
           class="w-full input font-mono"
         />
         <.input
@@ -35,7 +42,7 @@ defmodule TaiichiWeb.ProjectLive.Form do
         </p>
         <footer class="flex gap-2">
           <.button id="save-project" variant="primary" phx-disable-with="Saving...">Save</.button>
-          <.button id="cancel-project" navigate={~p"/projects"}>Cancel</.button>
+          <.button id="cancel-project" navigate={return_path(@live_action, @project)}>Cancel</.button>
         </footer>
       </.form>
     </Layouts.app>
@@ -43,30 +50,44 @@ defmodule TaiichiWeb.ProjectLive.Form do
   end
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
+    {title, project} =
+      case socket.assigns.live_action do
+        :new -> {"New Project", %Project{}}
+        :edit -> {"Edit Project", Projects.get_project!(params["id"])}
+      end
+
     {:ok,
      socket
-     |> assign(:page_title, "New Project")
+     |> assign(page_title: title, project: project)
      |> assign(:factory_options, Enum.map(Factories.list_factories(), &{&1.name, &1.id}))
-     |> assign(:form, to_form(Projects.change_project(%Project{})))}
+     |> assign(:form, to_form(Projects.change_project(project)))}
   end
 
   @impl true
   def handle_event("validate", %{"project" => params}, socket) do
-    changeset = Projects.change_project(%Project{}, params)
+    changeset = Projects.change_project(socket.assigns.project, params)
     {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
   end
 
   def handle_event("save", %{"project" => params}, socket) do
-    case Projects.create_project(params) do
-      {:ok, _project} ->
+    %{live_action: action, project: project} = socket.assigns
+
+    case save_project(action, project, params) do
+      {:ok, project} ->
         {:noreply,
          socket
-         |> put_flash(:info, "Project created")
-         |> push_navigate(to: ~p"/projects")}
+         |> put_flash(:info, if(action == :new, do: "Project created", else: "Project saved"))
+         |> push_navigate(to: return_path(action, project))}
 
       {:error, changeset} ->
         {:noreply, assign(socket, :form, to_form(changeset))}
     end
   end
+
+  defp save_project(:new, _project, params), do: Projects.create_project(params)
+  defp save_project(:edit, project, params), do: Projects.update_project(project, params)
+
+  defp return_path(:new, _project), do: ~p"/projects"
+  defp return_path(:edit, project), do: ~p"/projects/#{project}"
 end

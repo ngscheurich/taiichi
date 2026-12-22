@@ -2,6 +2,7 @@ defmodule TaiichiWeb.TaskLive.Show do
   use TaiichiWeb, :live_view
 
   alias Taiichi.{Factories, Projects, Runs, Tasks}
+  alias Taiichi.Runs.Worktree
 
   @impl true
   def render(assigns) do
@@ -76,6 +77,9 @@ defmodule TaiichiWeb.TaskLive.Show do
                 <span class="opacity-70">· {run.factory_version.factory.name}</span>
                 <span class="run-started block text-xs opacity-60">
                   Started {Calendar.strftime(run.inserted_at, "%Y-%m-%d %H:%M UTC")}
+                  <span :if={run.worktree_path}>
+                    · <code data-run-branch class="font-mono">{Worktree.branch(run.id)}</code>
+                  </span>
                 </span>
               </span>
               <span class="flex items-center gap-3 text-sm">
@@ -115,15 +119,24 @@ defmodule TaiichiWeb.TaskLive.Show do
   def handle_event("start_run", %{"run" => %{"factory_id" => factory_id}}, socket) do
     factory = Factories.get_factory!(factory_id)
 
-    case Runs.start_run(socket.assigns.project, socket.assigns.path, factory) do
+    %{current_scope: scope, project: project, path: path} = socket.assigns
+
+    case Runs.start_run(scope, project, path, factory) do
       {:ok, run} ->
         {:noreply, push_navigate(socket, to: ~p"/runs/#{run}")}
 
-      {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "Could not start the Run.")}
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, error_message(reason))}
     end
   end
 
+  defp error_message(:repo_dir_required),
+    do: "This Factory has Agents, so the Project needs a repository directory."
+
+  defp error_message({:git, output}), do: "Could not create the Run's worktree: #{output}"
+  defp error_message(_reason), do: "Could not start the Run."
+
+  defp status_class(:starting), do: "badge-ghost"
   defp status_class(:active), do: "badge-primary"
   defp status_class(:completed), do: "badge-success"
   defp status_class(:scrapped), do: "badge-ghost"

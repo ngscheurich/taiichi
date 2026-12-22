@@ -7,6 +7,8 @@ defmodule Taiichi.Application do
 
   @impl true
   def start(_type, _args) do
+    Taiichi.Inference.clean_up()
+
     children =
       [
         TaiichiWeb.Telemetry,
@@ -16,11 +18,12 @@ defmodule Taiichi.Application do
         {DNSCluster, query: Application.get_env(:taiichi, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: Taiichi.PubSub},
         {Registry, keys: :unique, name: Taiichi.Runs.Registry},
-        Taiichi.Runs.Supervision,
+        {Task.Supervisor, name: Taiichi.Notifications.TaskSupervisor},
         # Start a worker by calling: Taiichi.Worker.start_link(arg)
         # {Taiichi.Worker, arg},
-        # Start to serve requests, typically the last entry
-        TaiichiWeb.Endpoint
+        TaiichiWeb.Endpoint,
+        # Last: rebuilt Runs may start Agents, which need the MCP endpoint
+        Taiichi.Runs.Supervision
       ]
 
     # See https://elixir.hexdocs.pm/Supervisor.html

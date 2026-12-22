@@ -23,6 +23,18 @@ end
 config :taiichi, TaiichiWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# Not in tests, which must never post to Slack.
+if config_env() != :test do
+  config :taiichi, slack_webhook_url: System.get_env("TAIICHI_SLACK_WEBHOOK_URL")
+end
+
+# For a server whose PATH lacks `claude`, as under systemd. A name is looked
+# up on the PATH when an Agent starts; a path is used as it is.
+case String.trim(System.get_env("TAIICHI_CLAUDE_EXECUTABLE", "")) do
+  "" -> :ok
+  executable -> config :taiichi, claude_executable: executable
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :taiichi, TaiichiWeb.Endpoint,

@@ -10,6 +10,7 @@ defmodule Taiichi.Projects.Project do
   schema "projects" do
     field :name, :string
     field :task_dir, :string
+    field :repo_dir, :string
 
     belongs_to :default_factory, Factory
 
@@ -18,7 +19,7 @@ defmodule Taiichi.Projects.Project do
 
   def changeset(project, attrs) do
     project
-    |> cast(attrs, [:name, :task_dir, :default_factory_id])
+    |> cast(attrs, [:name, :task_dir, :repo_dir, :default_factory_id])
     |> validate_required([:name, :task_dir, :default_factory_id])
     |> unique_constraint(:name)
     |> validate_factory_exists()

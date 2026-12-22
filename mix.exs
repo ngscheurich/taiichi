@@ -75,7 +75,10 @@ defmodule Taiichi.MixProject do
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
       {:yaml_elixir, "~> 2.11"},
-      {:mdex, "~> 0.15.3"}
+      {:mdex, "~> 0.15.3"},
+      # Its precompiled binary needs a newer glibc than some systems have, so it
+      # is always built from source, which takes a C++ compiler.
+      {:erlexec, "~> 2.7", system_env: [{"REBUILD_ERLEXEC", "1"}]}
     ]
   end
 

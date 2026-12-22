@@ -26,8 +26,9 @@ defmodule Taiichi.ReviewsTest do
         default_factory_id: factory.id
       })
 
-    {:ok, run} = Runs.start_run(project, "fix.md", factory)
-    %{run: run, scope: Taiichi.AccountsFixtures.user_scope_fixture()}
+    scope = Taiichi.AccountsFixtures.user_scope_fixture()
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
+    %{run: run, scope: scope}
   end
 
   test "the Local Review provider completes the open Operation with the Disposition", %{

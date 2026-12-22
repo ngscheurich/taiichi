@@ -16,6 +16,15 @@ config :taiichi, Taiichi.Repo,
 # Tests call Taiichi.Runs.rebuild_runs/0 directly.
 config :taiichi, rebuild_runs: false
 
+# Tests that start Runs in a git checkout point this at their own :tmp_dir.
+config :taiichi, worktree_root: Path.join(System.tmp_dir!(), "taiichi-test-worktrees")
+
+# Agents do nothing unless a test drives them.
+config :taiichi, inference_provider: Taiichi.FakeInference
+
+# Nothing is ever posted to Slack: tests that set a webhook URL answer the request.
+config :taiichi, slack_req_options: [plug: {Req.Test, Taiichi.Notifications.Slack}]
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :taiichi, TaiichiWeb.Endpoint,

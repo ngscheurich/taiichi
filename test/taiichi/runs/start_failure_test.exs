@@ -16,7 +16,7 @@ defmodule Taiichi.Runs.StartFailureTest do
       done: {}
   """
 
-  test "start_run/3 returns an error when the Run's process cannot start" do
+  test "start_run/4 returns an error when the Run's process cannot start" do
     {:ok, factory} = Factories.create_factory(%{name: "Simple", definition: @definition})
 
     {:ok, project} =
@@ -26,7 +26,9 @@ defmodule Taiichi.Runs.StartFailureTest do
         default_factory_id: factory.id
       })
 
-    {result, _log} = with_log(fn -> Runs.start_run(project, "fix.md", factory) end)
+    scope = Taiichi.AccountsFixtures.user_scope_fixture()
+
+    {result, _log} = with_log(fn -> Runs.start_run(scope, project, "fix.md", factory) end)
 
     assert {:error, _reason} = result
   end

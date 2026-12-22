@@ -37,6 +37,13 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
+// Scrolls to an element that the server names, and moves the focus there
+window.addEventListener("phx:go-to", ({detail: {id}}) => {
+  const element = document.getElementById(id)
+  element?.scrollIntoView()
+  element?.focus({preventScroll: true})
+})
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 

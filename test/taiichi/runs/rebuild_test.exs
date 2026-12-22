@@ -36,10 +36,10 @@ defmodule Taiichi.Runs.RebuildTest do
   end
 
   test "rebuilds a process for each active Run only", %{factory: f, project: p, scope: scope} do
-    {:ok, active} = Runs.start_run(p, "a.md", f)
-    {:ok, scrapped} = Runs.start_run(p, "b.md", f)
-    {:ok, completed} = Runs.start_run(p, "c.md", f)
-    {:ok, _} = Runs.scrap_run(scrapped.id)
+    {:ok, active} = Runs.start_run(scope, p, "a.md", f)
+    {:ok, scrapped} = Runs.start_run(scope, p, "b.md", f)
+    {:ok, completed} = Runs.start_run(scope, p, "c.md", f)
+    {:ok, _} = Runs.scrap_run(scope, scrapped.id)
     {:ok, _} = complete_open_operation(scope, completed.id, %{})
     {:ok, "done"} = complete_open_operation(scope, completed.id, %{})
 
@@ -55,7 +55,7 @@ defmodule Taiichi.Runs.RebuildTest do
     project: p,
     scope: scope
   } do
-    {:ok, run} = Runs.start_run(p, "a.md", f)
+    {:ok, run} = Runs.start_run(scope, p, "a.md", f)
     {:ok, "implement"} = complete_open_operation(scope, run.id, %{})
     open_operation = run.id |> Runs.get_run!() |> Map.fetch!(:operations) |> List.last()
 
@@ -71,20 +71,21 @@ defmodule Taiichi.Runs.RebuildTest do
     assert Runs.get_run!(run.id).status == :completed
   end
 
-  test "a rebuilt Run can be scrapped", %{factory: f, project: p} do
-    {:ok, run} = Runs.start_run(p, "a.md", f)
+  test "a rebuilt Run can be scrapped", %{factory: f, project: p, scope: scope} do
+    {:ok, run} = Runs.start_run(scope, p, "a.md", f)
 
     restart()
 
-    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(run.id)
+    assert {:ok, %{status: :scrapped}} = Runs.scrap_run(scope, run.id)
     assert Runs.whereis(run.id) == nil
   end
 
   test "rebuilding starts the other active Runs when one cannot start", %{
     factory: f,
-    project: p
+    project: p,
+    scope: scope
   } do
-    {:ok, good} = Runs.start_run(p, "a.md", f)
+    {:ok, good} = Runs.start_run(scope, p, "a.md", f)
     version = Taiichi.Factories.latest_version(f)
     # An active Run with no Operation has nothing to resume on.
     broken =
@@ -103,8 +104,8 @@ defmodule Taiichi.Runs.RebuildTest do
     assert Runs.whereis(broken.id) == nil
   end
 
-  test "rebuilding leaves already running Runs alone", %{factory: f, project: p} do
-    {:ok, run} = Runs.start_run(p, "a.md", f)
+  test "rebuilding leaves already running Runs alone", %{factory: f, project: p, scope: scope} do
+    {:ok, run} = Runs.start_run(scope, p, "a.md", f)
     pid = Runs.whereis(run.id)
 
     Runs.rebuild_runs()
@@ -112,18 +113,26 @@ defmodule Taiichi.Runs.RebuildTest do
     assert Runs.whereis(run.id) == pid
   end
 
-  test "a restart of the Runs supervisor rebuilds every active Run", %{factory: f, project: p} do
-    {:ok, run} = Runs.start_run(p, "a.md", f)
+  test "a restart of the Runs supervisor rebuilds every active Run", %{
+    factory: f,
+    project: p,
+    scope: scope
+  } do
+    {:ok, run} = Runs.start_run(scope, p, "a.md", f)
     rebuild = Application.get_env(:taiichi, :rebuild_runs)
     Application.put_env(:taiichi, :rebuild_runs, true)
     on_exit(fn -> Application.put_env(:taiichi, :rebuild_runs, rebuild) end)
 
     supervisor = Process.whereis(Taiichi.Runs.Supervisor)
     ref = Process.monitor(supervisor)
-    Process.exit(supervisor, :kill)
-    assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}
 
-    await_rebuild()
+    # The Run's process logs that its supervisor was killed.
+    ExUnit.CaptureLog.capture_log(fn ->
+      Process.exit(supervisor, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^supervisor, :killed}
+
+      await_rebuild()
+    end)
 
     assert Runs.current_station(run.id) == {:ok, "plan"}
   end

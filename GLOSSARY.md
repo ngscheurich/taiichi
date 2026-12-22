@@ -58,6 +58,10 @@ _Avoid_: Actor, user, assignee
 An AI **Operator** defined in a **Factory**, which performs the **Operations** at every **Station** that names it. A **Station** that names no **Agent** is performed by a person.
 _Avoid_: Bot, worker, assistant
 
+**Activity**:
+One thing an **Agent** did during an **Operation**, shown so that people can follow its work: a message, a tool call, or the denial of one.
+_Avoid_: Log, event, trace, step
+
 **Andon**:
 A stop of a **Run** at a **Station** because its **Agent** could not complete the **Operation**. The **Operation** stays open until a person retries the **Agent**, completes it themselves, or scraps the **Run**. The word is Japanese for a paper lantern. In the Toyota Production System, an andon is the signal board a worker lights, often by pulling a cord, to stop the line when something goes wrong so that people come to fix the problem at its source instead of passing a defect along. Here an **Agent** that stops lights the signal, and the **Run** waits for a person.
 _Avoid_: Failure, error, halt
@@ -65,6 +69,10 @@ _Avoid_: Failure, error, halt
 **Inspection**:
 A hold on an **Operation**, at a **Station** that asks for one, after its **Agent** submits its work. A person approves the work, edits and approves it, requests changes from the **Agent**, takes the **Operation** over, or scraps the **Run**. Unlike an **Andon**, nothing has gone wrong; the work is ready for a person.
 _Avoid_: Review, approval, sign-off, gate
+
+**Notification**:
+A message that tells a person, who may not be watching, that a **Run** needs them or has completed. A **Run** needs a person when it arrives at a **Station** that a person performs, when an **Inspection** waits, and when an **Andon** stops it.
+_Avoid_: Alert, reminder, event
 
 ## Work
 

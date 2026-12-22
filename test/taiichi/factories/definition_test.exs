@@ -36,24 +36,32 @@ defmodule Taiichi.Factories.DefinitionTest do
                description: "Put together an implementation approach",
                next: "implement",
                artifact: :optional,
+               agent: nil,
+               inspection: false,
                rework: []
              },
              "implement" => %{
                description: "Write the code and tests",
                next: "review",
                artifact: :optional,
+               agent: nil,
+               inspection: false,
                rework: []
              },
              "review" => %{
                description: "Review the changes locally",
                next: %{"approved" => "done", "rejected" => "implement"},
                artifact: :optional,
+               agent: nil,
+               inspection: false,
                rework: ["rejected"]
              },
              "done" => %{
                description: "The change is finished",
                next: nil,
                artifact: :optional,
+               agent: nil,
+               inspection: false,
                rework: []
              }
            }
@@ -163,10 +171,10 @@ defmodule Taiichi.Factories.DefinitionTest do
       start: done
       stations:
         done:
-    agents: {}
+    kanban: {}
     """
 
-    assert {:error, ["agents: unknown section"]} = Definition.parse(yaml)
+    assert {:error, ["kanban: unknown section"]} = Definition.parse(yaml)
   end
 
   test "points a top-level start or stations at routing" do
@@ -275,7 +283,6 @@ defmodule Taiichi.Factories.DefinitionTest do
         start: plan
         stations:
           plan:
-            agent: planner
             owner: me
             description: 3
             next: done
@@ -285,7 +292,6 @@ defmodule Taiichi.Factories.DefinitionTest do
       assert {:error, errors} = Definition.parse(yaml)
 
       assert errors == [
-               "routing.stations.plan.agent: unknown key",
                "routing.stations.plan.owner: unknown key",
                "routing.stations.plan.description: must be text"
              ]
@@ -410,6 +416,201 @@ defmodule Taiichi.Factories.DefinitionTest do
       assert {:ok, definition} = Definition.parse(yaml)
       assert Definition.rework?(definition, "review", "rejected")
       refute Definition.rework?(definition, "review", "approved")
+    end
+  end
+
+  describe "agents" do
+    @phase_2_goal """
+    routing:
+      start: plan
+
+      stations:
+        plan:
+          description: Put together an implementation approach
+          agent: planner
+          artifact: required
+          inspection: required
+          next: implement
+
+        implement:
+          description: Write the code and tests
+          agent: builder
+          artifact: required
+          next: review
+
+        review:
+          description: Review the changes locally
+          next:
+            approved: done
+            rejected: implement
+
+        done:
+          description: The change is finished
+
+    agents:
+      planner:
+        description: Reads the Task and writes an implementation plan
+        prompt: Write a step-by-step plan. Do not change any files.
+        model: claude-opus-5-5
+        tools: [read_repo]
+
+      builder:
+        description: Implements the plan, including code and tests
+        prompt: Implement the plan. Keep the tests passing.
+        model: claude-sonnet-5-5
+        tools: [read_repo, write_repo, "Bash(mix test *)"]
+    """
+
+    test "parses the Phase 2 goal Factory" do
+      assert {:ok, definition} = Definition.parse(@phase_2_goal)
+
+      assert definition.agents == %{
+               "planner" => %{
+                 description: "Reads the Task and writes an implementation plan",
+                 prompt: "Write a step-by-step plan. Do not change any files.",
+                 model: "claude-opus-5-5",
+                 tools: ["read_repo"]
+               },
+               "builder" => %{
+                 description: "Implements the plan, including code and tests",
+                 prompt: "Implement the plan. Keep the tests passing.",
+                 model: "claude-sonnet-5-5",
+                 tools: ["read_repo", "write_repo", "Bash(mix test *)"]
+               }
+             }
+
+      assert Definition.agent(definition, "plan") == "planner"
+      assert Definition.agent(definition, "implement") == "builder"
+      assert Definition.agent(definition, "review") == nil
+      assert Definition.inspection_required?(definition, "plan")
+      refute Definition.inspection_required?(definition, "implement")
+    end
+
+    test "rejects unknown Agent keys and non-text fields" do
+      yaml = """
+      routing:
+        start: done
+        stations:
+          done:
+      agents:
+        planner:
+          prompt: 3
+          temperature: 0.2
+        builder: nope
+      """
+
+      assert {:error, errors} = Definition.parse(yaml)
+
+      assert errors == [
+               "agents.builder: must be a mapping",
+               "agents.planner.temperature: unknown key",
+               "agents.planner.prompt: must be text"
+             ]
+    end
+
+    test "rejects an agents section that is not a mapping" do
+      yaml = "routing:\n  start: done\n  stations:\n    done:\nagents: [planner]\n"
+      assert {:error, ["agents: must be a mapping of agent names"]} = Definition.parse(yaml)
+    end
+
+    test "accepts every abstract tool name" do
+      tools = Definition.abstract_tools()
+      assert Enum.sort(tools) == ["read_repo", "shell", "write_repo"]
+      list = "tools: [#{Enum.join(tools, ", ")}]\n"
+      yaml = String.replace(@phase_2_goal, "tools: [read_repo]\n", list)
+      assert {:ok, definition} = Definition.parse(yaml)
+      assert definition.agents["planner"].tools == tools
+    end
+
+    test "rejects unknown abstract tool names and non-list tools" do
+      yaml = """
+      routing:
+        start: done
+        stations:
+          done:
+      agents:
+        planner:
+          tools: [read_repo, run_tests, 3]
+        builder:
+          tools: shell
+      """
+
+      assert {:error, errors} = Definition.parse(yaml)
+
+      assert errors == [
+               "agents.builder.tools: must be a list of tool names",
+               ~s(agents.planner.tools: unknown tool "run_tests"),
+               "agents.planner.tools: must be a list of tool names"
+             ]
+    end
+
+    test "rejects a Station naming an undefined Agent" do
+      yaml = String.replace(@phase_2_goal, "agent: builder", "agent: coder")
+
+      assert {:error, [~s(routing.stations.implement.agent: unknown agent "coder")]} =
+               Definition.parse(yaml)
+    end
+
+    test "rejects an Agent on a Station with several successors" do
+      yaml =
+        String.replace(
+          @phase_2_goal,
+          "description: Review the changes locally\n",
+          "description: Review the changes locally\n      agent: builder\n"
+        )
+
+      assert {:error, [error]} = Definition.parse(yaml)
+      assert error =~ "routing.stations.review.agent: "
+      assert error =~ "several successors"
+    end
+
+    test "rejects an Agent on a Final Station, where it would never work" do
+      yaml =
+        String.replace(
+          @phase_2_goal,
+          "description: The change is finished\n",
+          "description: The change is finished\n      agent: builder\n"
+        )
+
+      assert {:error, [error]} = Definition.parse(yaml)
+      assert error =~ "routing.stations.done.agent: "
+      assert error =~ "next"
+    end
+
+    test "inspection is required or absent, and only alongside an agent" do
+      yaml = """
+      routing:
+        start: a
+        stations:
+          a:
+            inspection: required
+            next: b
+          b:
+            agent: worker
+            inspection: optional
+            next: c
+          c:
+            agent: worker
+            inspection: required
+            next: d
+          d:
+      agents:
+        worker:
+      """
+
+      assert {:error, errors} = Definition.parse(yaml)
+
+      assert errors == [
+               "routing.stations.a.inspection: requires an agent",
+               "routing.stations.b.inspection: must be required"
+             ]
+    end
+
+    test "inspection is independent of artifact" do
+      yaml = String.replace(@phase_2_goal, "artifact: required\n      inspection", "inspection")
+      assert {:ok, definition} = Definition.parse(yaml)
+      assert Definition.inspection_required?(definition, "plan")
+      refute Definition.artifact_required?(definition, "plan")
     end
   end
 end

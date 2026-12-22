@@ -69,10 +69,11 @@ defmodule TaiichiWeb.RunLiveTest do
     conn: conn,
     project: project,
     simple: simple,
-    other: other
+    other: other,
+    scope: scope
   } do
-    {:ok, a} = Runs.start_run(project, "fix.md", simple)
-    {:ok, b} = Runs.start_run(project, "fix.md", other)
+    {:ok, a} = Runs.start_run(scope, project, "fix.md", simple)
+    {:ok, b} = Runs.start_run(scope, project, "fix.md", other)
 
     {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
 
@@ -84,9 +85,10 @@ defmodule TaiichiWeb.RunLiveTest do
     conn: conn,
     project: project,
     simple: simple,
-    tmp_dir: dir
+    tmp_dir: dir,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", simple)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", simple)
     File.rm!(Path.join(dir, "fix.md"))
 
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
@@ -99,9 +101,10 @@ defmodule TaiichiWeb.RunLiveTest do
     conn: conn,
     project: project,
     simple: simple,
-    user: user
+    user: user,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", simple)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", simple)
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
 
     view
@@ -124,9 +127,10 @@ defmodule TaiichiWeb.RunLiveTest do
   test "scrapping a Run from the Run view shows it scrapped on the Task page", %{
     conn: conn,
     project: project,
-    simple: simple
+    simple: simple,
+    scope: scope
   } do
-    {:ok, run} = Runs.start_run(project, "fix.md", simple)
+    {:ok, run} = Runs.start_run(scope, project, "fix.md", simple)
 
     {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
     view |> element("#scrap-run") |> render_click()
@@ -163,9 +167,9 @@ defmodule TaiichiWeb.RunLiveTest do
           description: The change is finished
     """
 
-    setup %{project: project} do
+    setup %{project: project, scope: scope} do
       {:ok, goal} = Factories.create_factory(%{name: "Goal", definition: @goal})
-      {:ok, run} = Runs.start_run(project, "fix.md", goal)
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", goal)
       %{run: run}
     end
 
@@ -201,7 +205,8 @@ defmodule TaiichiWeb.RunLiveTest do
 
     test "a Station whose artifact is required refuses a blank one", %{
       conn: conn,
-      project: project
+      project: project,
+      scope: scope
     } do
       definition = """
       routing:
@@ -214,7 +219,7 @@ defmodule TaiichiWeb.RunLiveTest do
       """
 
       {:ok, factory} = Factories.create_factory(%{name: "Required", definition: definition})
-      {:ok, run} = Runs.start_run(project, "fix.md", factory)
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", factory)
       {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
 
       complete(view, %{artifact: ""})
@@ -230,11 +235,15 @@ defmodule TaiichiWeb.RunLiveTest do
       run: run
     } do
       {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      [plan] = Runs.get_run!(run.id).operations
 
       elsewhere = Taiichi.AccountsFixtures.user_scope_fixture()
       {:ok, "implement"} = Taiichi.DataCase.complete_open_operation(elsewhere, run.id, %{})
 
-      complete(view, %{artifact: "Stale plan"})
+      # Sent before the page showed that the Run had moved on.
+      view
+      |> form("#complete-operation-form", operation: %{artifact: "Stale plan"})
+      |> render_submit(%{operation: %{operation_id: plan.id}})
 
       assert has_element?(view, "#flash-error")
       assert has_element?(view, "#run-station", "implement")
@@ -296,5 +305,111 @@ defmodule TaiichiWeb.RunLiveTest do
 
   defp complete(view, params) do
     view |> form("#complete-operation-form", operation: params) |> render_submit()
+  end
+
+  describe "a Factory with an Agent and a person-run Station" do
+    @mixed """
+    routing:
+      start: check
+      stations:
+        check:
+          next: build
+        build:
+          agent: builder
+          next: done
+        done: {}
+    agents:
+      builder:
+        prompt: Build it
+    """
+
+    setup do
+      {:ok, mixed} = Factories.create_factory(%{name: "Mixed", definition: @mixed})
+      %{mixed: mixed}
+    end
+
+    test "is refused without a repo_dir", %{conn: conn, project: project, mixed: mixed} do
+      {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+      view |> form("#start-run-form", run: %{factory_id: mixed.id}) |> render_submit()
+
+      assert has_element?(view, "#flash-error", "repository directory")
+      assert Runs.list_runs(project, "fix.md") == []
+    end
+
+    test "shows the worktree path at the person-run Station only", %{
+      conn: conn,
+      project: project,
+      mixed: mixed,
+      scope: scope,
+      tmp_dir: dir
+    } do
+      {:ok, project} =
+        Projects.update_project(project, %{repo_dir: Taiichi.DataCase.git_repo_fixture(dir)})
+
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", mixed)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      assert has_element?(view, "#run-worktree", run.worktree_path)
+
+      view |> form("#complete-operation-form") |> render_submit()
+      assert has_element?(view, "#run-station", "build")
+      refute has_element?(view, "#run-worktree")
+    end
+
+    test "names the branch, its repository and the worktree, and says when it is removed", %{
+      conn: conn,
+      project: project,
+      mixed: mixed,
+      scope: scope,
+      tmp_dir: dir
+    } do
+      repo_dir = Taiichi.DataCase.git_repo_fixture(dir)
+      {:ok, project} = Projects.update_project(project, %{repo_dir: repo_dir})
+
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", mixed)
+      branch = "taiichi/run-#{run.id}"
+
+      {:ok, task_view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
+      assert has_element?(task_view, "#runs-#{run.id} [data-run-branch]", branch)
+
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      assert has_element?(view, "#run-location #run-branch", branch)
+      assert has_element?(view, "#run-location #run-repo", repo_dir)
+      assert has_element?(view, "#run-location #run-worktree-path", run.worktree_path)
+
+      view |> element("#scrap-run") |> render_click()
+      assert has_element?(view, "#run-status", "scrapped")
+      assert has_element?(view, "#run-location #run-branch", branch)
+      assert has_element?(view, "#run-worktree-removed")
+      refute has_element?(view, "#run-worktree-path")
+
+      # A worktree that outlives its Run, as when git cannot remove it.
+      File.mkdir_p!(run.worktree_path)
+      on_exit(fn -> File.rm_rf(run.worktree_path) end)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      assert has_element?(view, "#run-location #run-worktree-path", run.worktree_path)
+      assert has_element?(view, "#run-worktree-left")
+    end
+
+    test "names the Agent as Operator", %{
+      conn: conn,
+      project: project,
+      mixed: mixed,
+      scope: scope,
+      tmp_dir: dir
+    } do
+      Taiichi.FakeInference.observe()
+
+      {:ok, project} =
+        Projects.update_project(project, %{repo_dir: Taiichi.DataCase.git_repo_fixture(dir)})
+
+      {:ok, run} = Runs.start_run(scope, project, "fix.md", mixed)
+      {:ok, view, _html} = live(conn, ~p"/runs/#{run}")
+      view |> form("#complete-operation-form") |> render_submit()
+      assert_receive {:agent_started, agent, _request}
+
+      Taiichi.FakeInference.succeed(agent)
+      [_check, build, _done] = Runs.get_run!(run.id).operations
+      assert has_element?(view, "#operations-#{build.id} .operation-operator", "builder")
+    end
   end
 end
