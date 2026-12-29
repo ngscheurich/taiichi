@@ -13,7 +13,7 @@ defmodule Taiichi.Runs.AgentInput do
   is what the Agent's tools allow, from its Inference provider.
   """
   def build(%Definition{} = definition, station, %Task{} = task, operations, rules, tools) do
-    %{agent: name, description: station_description} = definition.stations[station]
+    %{agent: name, description: station_description} = Map.fetch!(definition.stations, station)
     agent = definition.agents[name]
 
     [

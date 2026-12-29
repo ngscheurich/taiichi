@@ -55,7 +55,7 @@ defmodule Taiichi.Factories.Definition do
   @doc "The Dispositions of `station`, sorted; `[]` unless it has several successors."
   @spec dispositions(t(), String.t()) :: [String.t()]
   def dispositions(%__MODULE__{stations: stations}, station) do
-    case stations[station].next do
+    case Map.fetch!(stations, station).next do
       next when is_map(next) -> next |> Map.keys() |> Enum.sort()
       _ -> []
     end
@@ -63,7 +63,8 @@ defmodule Taiichi.Factories.Definition do
 
   @doc "Whether `station` is a Final Station: one without successors."
   @spec final?(t(), String.t()) :: boolean()
-  def final?(%__MODULE__{stations: stations}, station), do: stations[station].next == nil
+  def final?(%__MODULE__{stations: stations}, station),
+    do: Map.fetch!(stations, station).next == nil
 
   @doc """
   Whether `disposition` is one of `station`'s Rework Dispositions, which require
@@ -72,16 +73,16 @@ defmodule Taiichi.Factories.Definition do
   """
   @spec rework?(t(), String.t(), String.t() | nil) :: boolean()
   def rework?(%__MODULE__{stations: stations}, station, disposition),
-    do: disposition in stations[station].rework
+    do: disposition in Map.fetch!(stations, station).rework
 
   @doc "Whether completing an Operation on `station` always requires an Artifact."
   @spec artifact_required?(t(), String.t()) :: boolean()
   def artifact_required?(%__MODULE__{stations: stations}, station),
-    do: stations[station].artifact == :required
+    do: Map.fetch!(stations, station).artifact == :required
 
   @doc "The name of the Agent that works at `station`, or `nil` when a person does."
   @spec agent(t(), String.t()) :: String.t() | nil
-  def agent(%__MODULE__{stations: stations}, station), do: stations[station].agent
+  def agent(%__MODULE__{stations: stations}, station), do: Map.fetch!(stations, station).agent
 
   @doc "Whether a person performs `station`, which is no Final Station."
   @spec performed_by_person?(t(), String.t()) :: boolean()
@@ -91,7 +92,7 @@ defmodule Taiichi.Factories.Definition do
   @doc "Whether an Agent's work at `station` waits for an Inspection."
   @spec inspection_required?(t(), String.t()) :: boolean()
   def inspection_required?(%__MODULE__{stations: stations}, station),
-    do: stations[station].inspection
+    do: Map.fetch!(stations, station).inspection
 
   @abstract_tools ["read_repo", "write_repo", "shell"]
 
@@ -359,7 +360,7 @@ defmodule Taiichi.Factories.Definition do
         "stations.#{name}: unreachable from start"
       end
 
-    if Enum.any?(reachable, &is_nil(stations[&1].next)),
+    if Enum.any?(reachable, &is_nil(Map.fetch!(stations, &1).next)),
       do: unreachable,
       else: unreachable ++ ["start: no Final Station is reachable"]
   end
@@ -370,7 +371,9 @@ defmodule Taiichi.Factories.Definition do
     if name in seen do
       reachable(stations, rest, seen)
     else
-      successors = for {_path, target} <- targets(name, stations[name].next), do: target
+      successors =
+        for {_path, target} <- targets(name, Map.fetch!(stations, name).next), do: target
+
       reachable(stations, successors ++ rest, MapSet.put(seen, name))
     end
   end

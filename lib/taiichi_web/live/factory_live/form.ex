@@ -129,7 +129,7 @@ defmodule TaiichiWeb.FactoryLive.Form do
     if List.keymember?(seen, name, 0) do
       walk(stations, queue, seen)
     else
-      station = stations[name]
+      station = Map.fetch!(stations, name)
 
       successors =
         case station.next do

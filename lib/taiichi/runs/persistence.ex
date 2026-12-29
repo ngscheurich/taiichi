@@ -72,12 +72,14 @@ defmodule Taiichi.Runs.Persistence do
   def insert_activity(activity), do: persist(fn -> Repo.insert(activity) end)
 
   @doc """
-  Stores an Andon, with the end of its Agent. `session_lost?` says that its provider
-  no longer has the session, so that nobody is offered to resume it.
+  Stores an Andon, with the end of its Agent. `session` is `:lost` when its
+  provider no longer has the session, so that nobody is offered to resume it, and
+  `:kept` otherwise.
   """
-  def insert_andon(%Andon{operation_id: operation_id} = andon, session_lost?) do
+  def insert_andon(%Andon{operation_id: operation_id} = andon, session)
+      when session in [:kept, :lost] do
     ended = Operation.agent_ended()
-    ended = if session_lost?, do: [session_id: nil] ++ ended, else: ended
+    ended = if session == :lost, do: [session_id: nil] ++ ended, else: ended
 
     Multi.new()
     |> Multi.insert(:andon, andon)

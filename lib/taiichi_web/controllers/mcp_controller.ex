@@ -35,10 +35,12 @@ defmodule TaiichiWeb.MCPController do
     case conn.body_params do
       # An id may be 0, so its presence is what tells a request from a notification.
       %{"method" => method, "id" => id} = message when is_binary(method) ->
-        with :ok <- check_protocol_version(conn, method) do
-          handle_request(method, message["params"], conn.assigns.operation)
-        end
-        |> respond(conn, id)
+        result =
+          with :ok <- check_protocol_version(conn, method) do
+            handle_request(method, message["params"], conn.assigns.operation)
+          end
+
+        respond(result, conn, id)
 
       %{"method" => method} when is_binary(method) ->
         send_resp(conn, :accepted, "")

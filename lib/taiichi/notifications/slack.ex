@@ -5,11 +5,11 @@ defmodule Taiichi.Notifications.Slack do
   """
   @behaviour Taiichi.Notifications.Provider
 
-  # Characters of a name or an Andon's cause to send.
-  @max_length 300
+  # Of a name or an Andon's cause, the most to send.
+  @max_chars 300
 
-  # Milliseconds to wait for a connection, and for each part of the answer.
-  @timeout 10_000
+  # To wait for a connection, and for each part of the answer.
+  @timeout to_timeout(second: 10)
 
   @impl true
   def enabled?, do: webhook_url() != nil
@@ -66,14 +66,14 @@ defmodule Taiichi.Notifications.Slack do
     """
   end
 
-  # One line of at most @max_length characters, in which Slack sees no mention or
+  # One line of at most @max_chars characters, in which Slack sees no mention or
   # link. Shortened before it is escaped, so that no escape is cut in two.
   defp plain(text) do
     text = text |> String.split() |> Enum.join(" ")
 
     text =
-      if String.length(text) > @max_length,
-        do: String.slice(text, 0, @max_length - 1) <> "…",
+      if String.length(text) > @max_chars,
+        do: String.slice(text, 0, @max_chars - 1) <> "…",
         else: text
 
     text

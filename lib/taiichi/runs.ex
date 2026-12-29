@@ -433,7 +433,7 @@ defmodule Taiichi.Runs do
       operation_id: operation.id,
       station: operation.station,
       agent: Definition.agent(definition, operation.station),
-      description: definition.stations[operation.station].description,
+      description: Map.fetch!(definition.stations, operation.station).description,
       dispositions: dispositions,
       artifact_required: Definition.artifact_required?(definition, operation.station),
       rework: Enum.filter(dispositions, &rework?(definition, visited, operation.station, &1)),
@@ -450,7 +450,7 @@ defmodule Taiichi.Runs do
   `start` to `station` (`Definition.rework?/3`), or the Run has already been there.
   """
   def rework?(%Definition{} = definition, visited, station, disposition) do
-    case definition.stations[station].next do
+    case Map.fetch!(definition.stations, station).next do
       %{^disposition => target} ->
         Definition.rework?(definition, station, disposition) or target in visited
 

@@ -1,4 +1,8 @@
 defmodule Taiichi.Factories.Factory do
+  @moduledoc """
+  A Factory: a named state machine of Stations that defines how a Task moves
+  from start to finish. Each saved definition is a `FactoryVersion`.
+  """
   use Ecto.Schema
   import Ecto.Changeset
 

@@ -1,4 +1,9 @@
 defmodule Taiichi.Projects.Project do
+  @moduledoc """
+  A Project: a named container that owns Tasks, with a default Factory for its
+  Runs. Its Tasks are files in `task_dir`; its Runs work in `repo_dir`, a git
+  checkout, when it has one.
+  """
   use Ecto.Schema
   import Ecto.Changeset
   import Ecto.Query

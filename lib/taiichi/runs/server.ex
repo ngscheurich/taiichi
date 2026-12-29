@@ -33,8 +33,8 @@ defmodule Taiichi.Runs.Server do
   # before it takes down every other Run's.
   @max_resumes 2
 
-  # Milliseconds until an Andon that could not be stored is tried again.
-  @andon_retry 1000
+  # Until an Andon that could not be stored is tried again.
+  @andon_retry to_timeout(second: 1)
 
   # Queued on every arrival at a Station, ahead of any other event.
   @start_agent {:next_event, :internal, :start_agent}
@@ -507,7 +507,7 @@ defmodule Taiichi.Runs.Server do
   end
 
   defp store_and_announce(data, station, andon, reason) do
-    case Persistence.insert_andon(andon, session_lost?(reason)) do
+    case Persistence.insert_andon(andon, session(reason)) do
       {:ok, _} ->
         Runs.broadcast(data.run_id, :run_changed)
         # The person's email address stays in Taiichi.
@@ -526,8 +526,8 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  defp session_lost?({:agent_exit, {:shutdown, :session_not_found}, _message}), do: true
-  defp session_lost?(_reason), do: false
+  defp session({:agent_exit, {:shutdown, :session_not_found}, _message}), do: :lost
+  defp session(_reason), do: :kept
 
   defp session_to_retry(_data, :fresh), do: {:ok, nil}
 
@@ -805,7 +805,7 @@ defmodule Taiichi.Runs.Server do
   defp next_station(data, station, params) do
     # A Final Station has an open Operation only as the first of its Run.
     result =
-      case data.definition.stations[station].next do
+      case Map.fetch!(data.definition.stations, station).next do
         nil -> {:ok, nil, nil}
         next when is_binary(next) -> {:ok, next, nil}
         next -> pick_disposition(data, station, next, params)

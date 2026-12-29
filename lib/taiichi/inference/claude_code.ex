@@ -20,8 +20,8 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   alias Taiichi.Inference.Request
 
-  # Characters of stderr to report when `claude` fails.
-  @kept_stderr 2000
+  # Of stderr, the most to report when `claude` fails.
+  @kept_stderr_chars 2000
 
   @marker "TAIICHI_AGENT_OF"
 
@@ -34,14 +34,13 @@ defmodule Taiichi.Inference.ClaudeCode do
     "shell" => ["Bash"]
   }
 
-  # Seconds between SIGTERM and SIGKILL. On SIGTERM `claude` ends its own Bash
-  # commands.
-  @kill_timeout 10
+  # Between SIGTERM and SIGKILL. On SIGTERM `claude` ends its own Bash commands.
+  @kill_timeout_seconds 10
 
-  # Milliseconds to wait for an earlier `claude` in the worktree, and between
-  # looks. Longer than it takes one to be ended by @kill_timeout.
-  @wait 20_000
-  @poll 200
+  # To wait for an earlier `claude` in the worktree, and between looks. Longer
+  # than it takes one to be ended by @kill_timeout_seconds.
+  @wait to_timeout(second: 20)
+  @poll to_timeout(millisecond: 200)
 
   @impl Taiichi.Inference.Provider
   def start_link(%Request{} = request), do: GenServer.start_link(__MODULE__, {request, self()})
@@ -180,7 +179,7 @@ defmodule Taiichi.Inference.ClaudeCode do
   end
 
   def handle_info({:stderr, os_pid, chunk}, %{os_pid: os_pid} = state) do
-    {:noreply, %{state | stderr: String.slice(state.stderr <> chunk, -@kept_stderr..-1//1)}}
+    {:noreply, %{state | stderr: String.slice(state.stderr <> chunk, -@kept_stderr_chars..-1//1)}}
   end
 
   # `claude` exited. Its output comes from this same process, so it has all arrived.
@@ -198,7 +197,7 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   @impl GenServer
   def terminate(_reason, state) do
-    if state.os_pid && !state.group_gone?, do: stop_claude(state.os_pid)
+    if state.os_pid && not state.group_gone?, do: stop_claude(state.os_pid)
     if state.os_pid, do: kill_left_running(state.worktree_path)
     remove_mcp_config(state)
   end
@@ -272,7 +271,7 @@ defmodule Taiichi.Inference.ClaudeCode do
       {:group, 0},
       :kill_group,
       :notify_group_exit,
-      {:kill_timeout, @kill_timeout},
+      {:kill_timeout, @kill_timeout_seconds},
       {:cd, request.worktree_path},
       # Either of the first two would replace the login and bill an API account. The
       # third is a secret that the Agent has no use for. The fourth keeps `claude`
@@ -382,7 +381,7 @@ defmodule Taiichi.Inference.ClaudeCode do
     receive do
       {:group_exit, ^os_pid, _result} -> :ok
     after
-      :timer.seconds(@kill_timeout + 10) ->
+      :timer.seconds(@kill_timeout_seconds + 10) ->
         Logger.error("Could not confirm the end of the claude process #{os_pid} and its children")
     end
   end

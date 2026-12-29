@@ -19,8 +19,8 @@ defmodule Taiichi.Git do
 
   @timeout to_timeout(minute: 5)
 
-  # Milliseconds for git to remove its lock files once it is told to end.
-  @grace 2000
+  # For git to remove its lock files once it is told to end.
+  @grace to_timeout(second: 2)
 
   @doc """
   Runs git with `args` in `dir`. Returns `{:ok, output}`, trimmed, or
