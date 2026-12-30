@@ -123,6 +123,13 @@ A spike on 2026-12-29 ran Claude Code 2.1.358 in a sandbox with msb 0.8.7 on Lin
 - A guest with 512 MB of memory was enough for this short session.
 - A secret appeared in the guest only as a placeholder.
 
+A check on 2026-12-30 used a real token from `claude setup-token`, with the same versions of Claude Code and msb. It passed.
+
+- With `CLAUDE_CODE_OAUTH_TOKEN` as a secret for `api.anthropic.com`, and only that host allowed, `claude -p` answered a short prompt. The guest had no other credential, so `msb` swapped the placeholder for the real value.
+- No part of the token was found in the guest's environment or in the files it had written, in the output of `msb inspect`, or in the files that `msb` keeps on the host.
+- With the public network allowed, `claude` contacted `api.anthropic.com` and `http-intake.logs.us5.datadoghq.com`. With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` it contacted only `api.anthropic.com`, which is the one host that Taiichi must always allow for Claude.
+- A request that carried the placeholder to a host outside the secret's list got a 403, and the same request without it got a 200.
+
 A second spike tried the first design for Git, which mounted a host worktree in the sandbox and committed on the host. It did not hold.
 
 - A second Git repository inside the worktree was a way out of the sandbox. The spike created it directly, but a guest can write the same files. Once it was committed, `git add`, `git status`, and `git diff` on the host ran a program named in that repository's own configuration. No Git setting that was tried stopped every case.
@@ -141,7 +148,6 @@ Each check belongs to the issue for the work it affects, and that issue is not d
 
 | Check | When |
 | --- | --- |
-| A real `claude` login passed as a secret works. The spike did not show that `msb` swaps the placeholder for the real value. | First, before building the Sandbox provider, because the design depends on it |
 | The attacks from the spikes fail against Taiichi's own code, as automated tests | While building the Sandbox provider |
 | The memory that a full **Operation** needs, including the **Project**'s tests | With the first real **Run** in a sandbox |
 | The name Shortcut's API gives the done state type. Its spec says "Finished" in one place and `done` in another. | At the start of the Shortcut provider |
