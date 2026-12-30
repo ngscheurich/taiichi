@@ -83,3 +83,13 @@ _Avoid_: Repo, workspace
 **Task**:
 A unit of work, owned by a **Project**, that **Runs** carry through a **Factory**.
 _Avoid_: Ticket, issue, story, work order
+
+## Providers
+
+**Dimension**:
+One axis along which Taiichi uses a **Provider**: Inference, Task, Forge, Memory, Sandbox, Review, or Notification.
+_Avoid_: Category, kind, slot
+
+**Provider**:
+The implementation that fills one **Dimension**, whether an external service or a local one, such as Shortcut for the Task **Dimension**.
+_Avoid_: Adapter, plugin, integration
