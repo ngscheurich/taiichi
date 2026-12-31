@@ -18,6 +18,7 @@ defmodule Taiichi.Application do
         {DNSCluster, query: Application.get_env(:taiichi, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: Taiichi.PubSub},
         {Registry, keys: :unique, name: Taiichi.Runs.Registry},
+        {Registry, keys: :unique, name: Taiichi.Inference.SandboxRegistry},
         {Task.Supervisor, name: Taiichi.Notifications.TaskSupervisor},
         {Task.Supervisor, name: Taiichi.Runs.StartSupervisor},
         # Start a worker by calling: Taiichi.Worker.start_link(arg)

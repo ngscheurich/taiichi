@@ -7,7 +7,7 @@ defmodule Taiichi.Runs.RealSandboxTest do
 
   import Taiichi.RunsFixtures
 
-  alias Taiichi.Sandboxes
+  alias Taiichi.{Runs, Sandboxes}
   alias Taiichi.Sandboxes.Microsandbox
 
   @moduletag :sandbox
@@ -72,6 +72,28 @@ defmodule Taiichi.Runs.RealSandboxTest do
     assert git!(repo, ["ls-tree", branch, "nested"]) =~ "160000 commit"
     assert {:error, reason} = guest(run, "true")
     assert Microsandbox.describe_failure(reason) =~ "not found"
+  end
+
+  test "a restart ends what still runs, and keeps the files", %{run: run} do
+    {:ok, _} = guest(run, "setsid sleep 1234 > /dev/null 2>&1 & echo kept > file")
+    sleeping = "grep -lx sleep /proc/[0-9]*/comm | wc -l"
+    assert guest(run, sleeping) == {:ok, "1\n"}
+
+    {:ok, spec} = Taiichi.Inference.equip(Runs.definition(Runs.get_run!(run.id)).sandbox)
+    assert Sandboxes.restart(run.sandbox_name, spec) == :ok
+    assert guest(run, sleeping) == {:ok, "0\n"}
+    assert guest(run, "cat file") == {:ok, "kept\n"}
+  end
+
+  test "a command has its own input and exit status", %{run: run} do
+    {:ok, [program | args]} =
+      Sandboxes.command(run.sandbox_name, ["sh", "-c", "cat; echo $A; exit 7"],
+        dir: "/workspace",
+        env: [{"A", "b c"}]
+      )
+
+    script = ~S(printf 'in\n' | "$0" "$@")
+    assert System.cmd("sh", ["-c", script, program | args]) == {"in\nb c\n", 7}
   end
 
   test "policy none reaches nothing", %{run: run} do

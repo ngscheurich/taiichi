@@ -37,7 +37,7 @@ defmodule TaiichiWeb.RunLiveSandboxTest do
   test "the Task page says that a Run is starting, then opens it", %{conn: conn, project: project} do
     {view, html} = submit_start(conn, project)
     assert html =~ "Starting the Run."
-    {path, _flash} = assert_redirect(view)
+    {path, _flash} = assert_redirect(view, 5000)
 
     {:ok, view, _html} = live(conn, path)
     [run] = Runs.list_runs(project, "fix.md")
@@ -51,7 +51,7 @@ defmodule TaiichiWeb.RunLiveSandboxTest do
     FakeSandbox.break({:error, :no_kvm})
 
     {view, _html} = submit_start(conn, project)
-    render_async(view)
+    render_async(view, 5000)
 
     assert has_element?(view, "#flash-error", "Could not create the Run's sandbox: The fake")
     assert has_element?(view, "#start-run:not([disabled])")

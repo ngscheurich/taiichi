@@ -5,7 +5,16 @@ defmodule Taiichi.Sandboxes do
   """
 
   @doc "As `c:Taiichi.Sandboxes.Provider.create/2`."
-  def create(name, sandbox), do: provider().create(name, sandbox)
+  def create(name, spec), do: provider().create(name, spec)
+
+  @doc "As `c:Taiichi.Sandboxes.Provider.restart/2`."
+  def restart(name, spec), do: provider().restart(name, spec)
+
+  @doc "As `c:Taiichi.Sandboxes.Provider.command/3`."
+  def command(name, command, opts), do: provider().command(name, command, opts)
+
+  @doc "As `c:Taiichi.Sandboxes.Provider.host_name/0`."
+  def host_name, do: provider().host_name()
 
   @doc "As `c:Taiichi.Sandboxes.Provider.exec/3`."
   def exec(name, command, opts), do: provider().exec(name, command, opts)

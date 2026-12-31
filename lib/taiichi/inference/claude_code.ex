@@ -1,7 +1,7 @@
 defmodule Taiichi.Inference.ClaudeCode do
   @moduledoc """
-  The Inference provider that runs an Agent as a `claude -p` process, using the
-  login of the user running Taiichi.
+  The Inference provider that runs an Agent as a `claude -p` process. On this machine
+  it uses the login of the user running Taiichi.
 
   A GenServer stands for the Agent. It runs `claude` through erlexec in a process
   group of its own, writes the input to its stdin and turns its stream-json
@@ -11,6 +11,12 @@ defmodule Taiichi.Inference.ClaudeCode do
   everything it starts inherits a variable (`@marker`) that names the worktree, by
   which `left_running/1` finds what is left. A process that clears its environment
   escapes this. Tested only on Linux.
+
+  In a sandbox it uses the token in Taiichi's own `CLAUDE_CODE_OAUTH_TOKEN`, made by
+  `claude setup-token`, which the guest never sees. The program is this machine's, so
+  the image needs the same C library. The sandbox is restarted before each Agent and
+  after it, which ends whatever is left there, and one Agent at a time holds its name in
+  the registry `Taiichi.Inference.SandboxRegistry`.
   """
   @behaviour Taiichi.Inference.Provider
 
@@ -19,6 +25,7 @@ defmodule Taiichi.Inference.ClaudeCode do
   require Logger
 
   alias Taiichi.Inference.Request
+  alias Taiichi.Sandboxes
 
   # Of stderr, the most to report when `claude` fails.
   @kept_stderr_chars 2000
@@ -27,6 +34,22 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   # Begins the name of a private directory for an MCP config.
   @config_dir "taiichi-mcp-"
+
+  @token "CLAUDE_CODE_OAUTH_TOKEN"
+  @api_host "api.anthropic.com"
+
+  # Any of the first three would replace the login, and the first two bill an API
+  # account. The last is a secret that the Agent has no use for.
+  @withheld [
+    {"ANTHROPIC_API_KEY", false},
+    {"ANTHROPIC_AUTH_TOKEN", false},
+    {@token, false},
+    {"TAIICHI_SLACK_WEBHOOK_URL", false}
+  ]
+
+  # In a sandbox.
+  @guest_program "/usr/local/bin/claude"
+  @guest_config "/taiichi-mcp.json"
 
   @tools %{
     "read_repo" => ["Read", "Glob", "Grep"],
@@ -65,6 +88,35 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   @impl Taiichi.Inference.Provider
   def left_running(worktree_path), do: find_processes([mark(worktree_path)])
+
+  @impl Taiichi.Inference.Provider
+  def sandbox_needs do
+    with {:ok, program} <- find_program(),
+         :ok <- check_token() do
+      # `msb` mounts the file itself, not what a symlink leads to.
+      {path, 0} = System.cmd("realpath", [program])
+
+      {:ok,
+       %{
+         allow: [@api_host],
+         host_ports: [mcp_port()],
+         secrets: %{@token => %{from_env: @token, allow: [@api_host]}},
+         files: %{@guest_program => String.trim(path)}
+       }}
+    end
+  end
+
+  defp check_token,
+    do: if(System.get_env(@token) in [nil, ""], do: {:error, :no_token}, else: :ok)
+
+  defp find_program do
+    name = Application.get_env(:taiichi, :claude_executable, "claude")
+
+    case System.find_executable(name) do
+      nil -> {:error, {:not_found, name}}
+      program -> {:ok, program}
+    end
+  end
 
   # An Agent that is only refused tends to give up on what it may do.
   @impl Taiichi.Inference.Provider
@@ -109,6 +161,18 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   @impl Taiichi.Inference.Provider
   def describe_failure({:not_found, name}), do: "The program `#{name}` was not found."
+
+  def describe_failure(:no_token) do
+    "Agents in a sandbox need a Claude login of their own. Run `claude setup-token`, set " <>
+      "`#{@token}` to the token, and restart Taiichi."
+  end
+
+  def describe_failure({:sandbox, reason}),
+    do: "The sandbox could not be used.\n\n#{Sandboxes.describe_failure(reason)}"
+
+  def describe_failure(:sandbox_in_use),
+    do: "An earlier claude is still being ended in the sandbox. Retry in a moment."
+
   def describe_failure({:not_started, reason}), do: "claude did not start: #{inspect(reason)}"
 
   def describe_failure({:mcp_not_connected, status}),
@@ -141,6 +205,7 @@ defmodule Taiichi.Inference.ClaudeCode do
     state = %{
       owner: owner,
       worktree_path: request.worktree_path,
+      sandbox: request.sandbox,
       resume?: request.resume != nil,
       os_process: nil,
       os_pid: nil,
@@ -156,11 +221,11 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   @impl GenServer
   def handle_continue({:launch, request}, state) do
-    name = Application.get_env(:taiichi, :claude_executable, "claude")
+    program = if request.sandbox, do: {:ok, @guest_program}, else: find_program()
 
-    case System.find_executable(name) do
-      nil -> {:stop, {:shutdown, {:not_found, name}}, state}
-      executable -> launch_alone(executable, request, state, now() + wait())
+    case program do
+      {:ok, program} -> launch_alone(program, request, state, now() + wait())
+      {:error, reason} -> {:stop, {:shutdown, reason}, state}
     end
   end
 
@@ -198,25 +263,51 @@ defmodule Taiichi.Inference.ClaudeCode do
   @impl GenServer
   def terminate(_reason, state) do
     if state.os_pid && not state.group_gone?, do: stop_claude(state.os_pid)
-    if state.os_pid, do: kill_left_running(state.worktree_path)
+    if state.os_pid, do: end_left_running(state)
     remove_mcp_config(state)
+  end
+
+  defp end_left_running(%{sandbox: nil} = state), do: kill_left_running(state.worktree_path)
+
+  defp end_left_running(%{sandbox: {name, spec}}) do
+    with {:error, reason} <- Sandboxes.restart(name, spec) do
+      Logger.error(
+        "Could not end what claude left running in the sandbox #{name}: " <>
+          Sandboxes.describe_failure(reason)
+      )
+    end
   end
 
   # When Taiichi or a Run's process dies, its `claude` ends a little later. Two in
   # one worktree would mix up their work, and in one session also their conversation.
   defp launch_alone(executable, request, state, deadline) do
-    case find_processes([mark(request.worktree_path) | in_session(request.resume)]) do
-      [] ->
+    case claim(request) do
+      :ok ->
         launch(executable, request, state)
 
-      pids ->
+      {:error, reason} ->
         if now() >= deadline do
-          {:stop, {:shutdown, {:worktree_in_use, pids}}, state}
+          {:stop, {:shutdown, reason}, state}
         else
           message = {:launch_alone, executable, request, deadline}
           Process.send_after(self(), message, @poll)
           {:noreply, state}
         end
+    end
+  end
+
+  defp claim(%{sandbox: nil} = request) do
+    case find_processes([mark(request.worktree_path) | in_session(request.resume)]) do
+      [] -> :ok
+      pids -> {:error, {:worktree_in_use, pids}}
+    end
+  end
+
+  # Held until this process has ended, and so has restarted the sandbox.
+  defp claim(%{sandbox: {name, _spec}}) do
+    case Registry.register(Taiichi.Inference.SandboxRegistry, name, nil) do
+      {:ok, _owner} -> :ok
+      {:error, {:already_registered, _pid}} -> {:error, :sandbox_in_use}
     end
   end
 
@@ -261,32 +352,57 @@ defmodule Taiichi.Inference.ClaudeCode do
 
   defp launch(executable, request, state) do
     session_id = request.resume || Ecto.UUID.generate()
-    emit(state, {:session, session_id})
-    state = %{state | config_dir: write_mcp_config(request.mcp_token)}
+    {config_dir, config} = write_mcp_config(request)
+    state = %{state | config_dir: config_dir}
 
-    options = [
-      :stdin,
-      :stdout,
-      :stderr,
-      {:group, 0},
-      :kill_group,
-      :notify_group_exit,
-      {:kill_timeout, @kill_timeout_seconds},
-      {:cd, request.worktree_path},
-      # Either of the first two would replace the login and bill an API account. The
-      # third is a secret that the Agent has no use for. The fourth keeps `claude`
-      # from putting the file's contents where the input says `@path`.
-      {:env,
-       [
-         {"ANTHROPIC_API_KEY", false},
-         {"ANTHROPIC_AUTH_TOKEN", false},
-         {"TAIICHI_SLACK_WEBHOOK_URL", false},
-         {"CLAUDE_CODE_DISABLE_ATTACHMENTS", "1"},
-         {@marker, worktree_id(request.worktree_path)}
-       ]}
-    ]
+    with {:ok, config} <- ready_sandbox(request.sandbox, config),
+         {:ok, command, place} <-
+           command(request, [executable | args(request, session_id, config)]) do
+      emit(state, {:session, session_id})
+      run(command, place, request, state)
+    else
+      {:error, reason} -> {:stop, {:shutdown, {:sandbox, reason}}, state}
+    end
+  end
 
-    case :exec.run_link([executable | args(request, session_id, state.config_dir)], options) do
+  # Returns where `claude` finds its MCP config.
+  defp ready_sandbox(nil, config), do: {:ok, config}
+
+  defp ready_sandbox({name, spec}, config) do
+    with :ok <- Sandboxes.restart(name, spec),
+         :ok <- Sandboxes.copy_in(name, config, @guest_config),
+         do: {:ok, @guest_config}
+  end
+
+  # Keeps `claude` from putting the file's contents where the input says `@path`.
+  @env [{"CLAUDE_CODE_DISABLE_ATTACHMENTS", "1"}]
+
+  defp command(%{sandbox: nil} = request, command) do
+    env = [{@marker, worktree_id(request.worktree_path)} | @env]
+    {:ok, command, [{:cd, request.worktree_path}, {:env, @withheld ++ env}]}
+  end
+
+  # Without the second variable it also reports to hosts that a sandbox may not reach.
+  defp command(%{sandbox: {name, _spec}} = request, command) do
+    env = [{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"} | @env]
+
+    with {:ok, command} <- Sandboxes.command(name, command, dir: request.worktree_path, env: env),
+         do: {:ok, command, [{:env, @withheld}]}
+  end
+
+  defp run(command, place, request, state) do
+    options =
+      [
+        :stdin,
+        :stdout,
+        :stderr,
+        {:group, 0},
+        :kill_group,
+        :notify_group_exit,
+        {:kill_timeout, @kill_timeout_seconds}
+      ] ++ place
+
+    case :exec.run_link(command, options) do
       {:ok, os_process, os_pid} ->
         message = %{type: "user", message: %{role: "user", content: request.input}}
         :ok = :exec.send(os_pid, JSON.encode!(message) <> "\n")
@@ -313,7 +429,7 @@ defmodule Taiichi.Inference.ClaudeCode do
   # `dontAsk` denies the rest. `--restricted` keeps the user's own settings from
   # allowing more, and file tools inside the worktree. `--allowedTools` takes
   # every argument after it, so it comes last.
-  defp args(request, session_id, config_dir) do
+  defp args(request, session_id, config) do
     rules = tool_rules(request.tools)
     names = rules |> Enum.map(&hd(String.split(&1, "("))) |> Enum.uniq()
 
@@ -321,14 +437,14 @@ defmodule Taiichi.Inference.ClaudeCode do
       ~w(--restricted --strict-mcp-config --permission-mode dontAsk) ++
       if(request.model, do: ["--model", request.model], else: []) ++
       [if(request.resume, do: "--resume", else: "--session-id"), session_id] ++
-      ["--mcp-config", mcp_config_path(config_dir)] ++
+      ["--mcp-config", config] ++
       ["--tools", Enum.join(names, ",")] ++
       ["--allowedTools", "mcp__taiichi__submit_artifact" | rules]
   end
 
   # Other users can read a process's arguments, so the token goes in a file. The
   # directory is made private before the file exists.
-  defp write_mcp_config(token) do
+  defp write_mcp_config(%{mcp_token: token, sandbox: sandbox}) do
     name = "#{@config_dir}#{System.pid()}-#{Ecto.UUID.generate()}"
     dir = Path.join(System.tmp_dir!(), name)
     File.mkdir!(dir)
@@ -338,20 +454,26 @@ defmodule Taiichi.Inference.ClaudeCode do
       mcpServers: %{
         taiichi: %{
           type: "http",
-          url: mcp_url(),
+          url: mcp_url(sandbox),
           headers: %{Authorization: "Bearer #{token}"}
         }
       }
     }
 
-    File.write!(mcp_config_path(dir), JSON.encode!(config))
-    dir
+    path = Path.join(dir, "mcp.json")
+    File.write!(path, JSON.encode!(config))
+    # For a guest whose user is not root, to which it is copied as it is.
+    File.chmod!(path, 0o644)
+    {dir, path}
   end
 
-  defp mcp_config_path(dir), do: Path.join(dir, "mcp.json")
-
   # Agents run on this machine, whatever public URL the endpoint has.
-  defp mcp_url, do: "http://127.0.0.1:#{TaiichiWeb.Endpoint.config(:http)[:port]}/mcp"
+  defp mcp_url(sandbox) do
+    host = if sandbox, do: Sandboxes.host_name(), else: "127.0.0.1"
+    "http://#{host}:#{mcp_port()}/mcp"
+  end
+
+  defp mcp_port, do: TaiichiWeb.Endpoint.config(:http)[:port]
 
   defp remove_mcp_config(%{config_dir: nil}), do: :ok
   defp remove_mcp_config(%{config_dir: dir}), do: File.rm_rf(dir)

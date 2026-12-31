@@ -3,7 +3,7 @@ defmodule Taiichi.Runs.SandboxTest do
 
   import Taiichi.RunsFixtures
 
-  alias Taiichi.{FakeSandbox, Runs}
+  alias Taiichi.{FakeInference, FakeSandbox, Runs}
 
   @moduletag :tmp_dir
 
@@ -91,16 +91,65 @@ defmodule Taiichi.Runs.SandboxTest do
     assert git!(repo, ["rev-parse", branch(run)]) == before
   end
 
-  @tag definition: @agent_first
-  @tag :capture_log
-  test "no Agent starts on this machine, and a person can complete its Operation", context do
-    run = start_run(context)
-    assert current(run).andon.cause =~ "cannot run Agents in a sandbox yet"
-    refute_received {:agent_started, _, _}
+  test "a Run cannot start where its Agents could not", context do
+    %{scope: scope, project: project, factory: factory} = context
+    Application.put_env(:taiichi, :fake_sandbox_needs, {:error, :no_login})
+    on_exit(fn -> Application.delete_env(:taiichi, :fake_sandbox_needs) end)
 
-    assert Runs.retry_agent(context.scope, run.id, current(run).andon.id, :fresh) == :ok
-    refute_received {:agent_started, _, _}
+    assert Runs.start_run(scope, project, "fix.md", factory) ==
+             {:error, {:not_equipped, :no_login}}
 
-    assert complete_open_operation(context.scope, run.id, %{}) == {:ok, "implement"}
+    assert Runs.list_runs(project, "fix.md") == []
+  end
+
+  describe "an Agent" do
+    @describetag definition: @agent_first
+
+    test "works in the sandbox, and its work reaches the branch", context do
+      File.write!(Path.join(context.repo, "AGENTS.md"), "Use tabs.\n")
+      git!(context.repo, ["add", "--all"])
+      git!(context.repo, ["commit", "--quiet", "--message", "rules"])
+      # Not committed, so not in the clone either.
+      File.write!(Path.join(context.repo, "CLAUDE.md"), "Use spaces.\n")
+
+      run = start_run(context)
+      assert_receive {:agent_started, agent, request}
+      assert %{worktree_path: "/workspace", sandbox: {name, spec}} = request
+      assert name == run.sandbox_name
+      assert %{image: "alpine", policy: :none, allow: ["fake.example.com"]} = spec
+      assert request.input =~ "Use tabs."
+      refute request.input =~ "Use spaces."
+
+      File.write!(guest(run, "plan.txt"), "plan\n")
+      submit(request, "The plan")
+      FakeInference.emit(agent, {:session, "s1"})
+      FakeInference.emit(agent, {:activity, {:message, "Planning"}})
+      FakeInference.succeed(agent)
+
+      assert Runs.current_station(run.id) == {:ok, "implement"}
+      assert git!(context.repo, ["show", "#{branch(run)}:plan.txt"]) == "plan"
+      assert git!(context.repo, ["log", "-1", "--format=%B", branch(run)]) =~ "Operator: planner"
+
+      assert [operation, _next] = Runs.get_run!(run.id).operations
+      assert %{session_id: "s1", cost_usd: 0.01, artifact: %{body: "The plan"}} = operation
+      assert operation.base_commit == git!(context.repo, ["rev-parse", "main"])
+      assert [_message] = Runs.list_activities(operation.id)
+    end
+
+    @tag :capture_log
+    test "whose commits are refused stops the Run, and a retry works there too", context do
+      run = start_run(context)
+      assert_receive {:agent_started, agent, _request}
+      git!(guest(run, ""), ["commit", "--quiet", "--amend", "--message", "rewritten"])
+      FakeInference.succeed(agent)
+
+      andon = current(run).andon
+      assert andon.cause =~ "Git refused the commits from the sandbox"
+      assert andon.cause =~ "non-fast-forward"
+
+      assert Runs.retry_agent(context.scope, run.id, andon.id, :fresh) == :ok
+      assert_receive {:agent_started, _agent, %{sandbox: {name, _spec}}}
+      assert name == run.sandbox_name
+    end
   end
 end

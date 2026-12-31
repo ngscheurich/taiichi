@@ -351,6 +351,7 @@ children =
     {DNSCluster, query: Application.get_env(:taiichi, :dns_cluster_query) || :ignore},
     {Phoenix.PubSub, name: Taiichi.PubSub},
     {Registry, keys: :unique, name: Taiichi.Runs.Registry},
+    {Registry, keys: :unique, name: Taiichi.Inference.SandboxRegistry},
     {Task.Supervisor, name: Taiichi.Notifications.TaskSupervisor},
     {Task.Supervisor, name: Taiichi.Runs.StartSupervisor},
     TaiichiWeb.Endpoint,
@@ -371,7 +372,7 @@ Taiichi runs three programs: `git`, through `Taiichi.Git`, `msb`, through `Taiic
 - **Check the exit status every time.** `System.cmd/3` returns `{output, status}` and doesn't raise on a non-zero status.
 - **Git never runs on the host in a directory that a sandbox's guest can write to**, and runs without hooks for a sandboxed Run. `Runs.Clone` is the only module that handles what comes out of a sandbox.
 - **Nothing a program starts outlives it**, except a sandbox, which lasts until its Run ends. `claude` runs in a process group of its own, with erlexec's `:kill_group` and `{:kill_timeout, @kill_timeout_seconds}`, so stopping it sends `SIGTERM` to the group and then `SIGKILL`. The Bash commands `claude` runs start sessions of their own, outside that group, so each inherits an environment variable naming its worktree, by which `left_running/1` finds and ends what is left. The `Taiichi.Inference.Provider` moduledoc states this contract for every provider.
-- **Secrets stay out of a program's environment.** `claude` starts without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or `TAIICHI_SLACK_WEBHOOK_URL`.
+- **Secrets stay out of a program's environment.** `claude` starts without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, or `TAIICHI_SLACK_WEBHOOK_URL`. `msb` gets a sandbox's secrets in its environment, never in its arguments, which others on the machine can read.
 - **Find the program when it is needed.** `ClaudeCode` calls `System.find_executable/1` each time an Agent starts, on the `:claude_executable` setting or `claude`, so a missing program is an Andon that names it rather than a crash at boot.
 
 ## 11. Ecto and SQLite

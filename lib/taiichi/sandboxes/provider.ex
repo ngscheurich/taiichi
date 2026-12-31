@@ -8,13 +8,30 @@ defmodule Taiichi.Sandboxes.Provider do
   as it is, within the limits it was given.
   """
 
-  alias Taiichi.Factories.Definition
+  alias Taiichi.Sandboxes.Spec
 
   @doc """
-  Creates and starts the sandbox `name`, as a Factory's `sandbox` section says.
-  Returns once programs can run in it. Refuses a name that exists.
+  Creates and starts the sandbox `name`. Its guest never sees the value of a secret. Returns once programs can run in it. Refuses a name that exists.
   """
-  @callback create(name :: String.t(), Definition.sandbox()) :: :ok | {:error, term()}
+  @callback create(name :: String.t(), Spec.t()) :: :ok | {:error, term()}
+
+  @doc """
+  Starts the sandbox again, or for the first time since it stopped, with its files as
+  they were. Nothing that ran in it is left. The spec is the one it was created with.
+  """
+  @callback restart(name :: String.t(), Spec.t()) :: :ok | {:error, term()}
+
+  @doc """
+  The program on the host, with its arguments, that runs `command` in the guest's
+  directory `:dir` with the variables `:env`, a list of `{name, value}`. It hands on
+  stdin, stdout, and stderr as they are, and the exit status. Others on this machine can
+  read all of this, so none of it may be secret.
+  """
+  @callback command(name :: String.t(), command :: [String.t(), ...], keyword()) ::
+              {:ok, [String.t(), ...]} | {:error, term()}
+
+  @doc "The name by which a guest reaches this machine."
+  @callback host_name() :: String.t()
 
   @doc """
   Runs `command`, a program and its arguments, in the guest with empty input, and

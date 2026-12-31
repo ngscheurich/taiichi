@@ -67,6 +67,12 @@ defmodule Taiichi.FakeInference do
   def clean_up, do: :ok
 
   @impl Taiichi.Inference.Provider
+  def sandbox_needs do
+    needs = %{allow: ["fake.example.com"], host_ports: [], secrets: %{}, files: %{}}
+    Application.get_env(:taiichi, :fake_sandbox_needs, {:ok, needs})
+  end
+
+  @impl Taiichi.Inference.Provider
   def describe_tools([]), do: "The fake Agent may use: nothing."
   def describe_tools(tools), do: "The fake Agent may use: #{Enum.join(tools, ", ")}."
 

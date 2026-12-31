@@ -124,7 +124,7 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
           id={"take-over-#{@current.inspection.id}"}
           title="Take over and complete the Operation yourself"
         >
-          <p class="mb-3 text-sm">
+          <p :if={@run.worktree_path} class="mb-3 text-sm">
             Work in
             <code id="inspection-worktree" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
           </p>
@@ -203,6 +203,11 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
 
   defp describe_diff_error(:no_base_commit),
     do: "Taiichi has no record of the commit this Operation began at."
+
+  defp describe_diff_error(:sandboxed) do
+    "Taiichi cannot show the changes in a sandbox yet. They reach the Run's branch once " <>
+      "you approve them."
+  end
 
   defp describe_diff_error(:diff_crashed), do: "Reload the page to try again."
 

@@ -11,6 +11,7 @@ defmodule Taiichi.Runs.Andon do
   """
   use Ecto.Schema
 
+  alias Taiichi.Inference
   alias Taiichi.Runs.{Clone, Excerpt, Worktree}
 
   schema "andons" do
@@ -52,10 +53,8 @@ defmodule Taiichi.Runs.Andon do
   defp describe(:no_inference_provider, _provider), do: "No Inference provider is configured."
   defp describe(:no_worktree, _provider), do: "This Run has no worktree for an Agent to work in."
 
-  defp describe(:no_agents_in_sandbox, _provider) do
-    "This Factory has a `sandbox` section, and Taiichi cannot run Agents in a sandbox yet. " <>
-      "Remove the section to run them on this machine, and start a new Run."
-  end
+  defp describe({:not_equipped, reason}, _provider),
+    do: with_detail("The Agent could not start.", Inference.describe_failure(reason))
 
   defp describe(:task_not_found, _provider),
     do: "The Task's file is missing from the Task directory, so the Agent could not start."

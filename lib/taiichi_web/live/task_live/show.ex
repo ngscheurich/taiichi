@@ -1,7 +1,7 @@
 defmodule TaiichiWeb.TaskLive.Show do
   use TaiichiWeb, :live_view
 
-  alias Taiichi.{Factories, Projects, Runs, Tasks}
+  alias Taiichi.{Factories, Inference, Projects, Runs, Tasks}
   alias Taiichi.Runs.{Clone, Worktree}
 
   @impl true
@@ -149,6 +149,9 @@ defmodule TaiichiWeb.TaskLive.Show do
 
   defp error_message(:repo_dir_required),
     do: "This Factory has Agents, so the Project needs a repository directory."
+
+  defp error_message({:not_equipped, reason}),
+    do: "Could not start the Run. #{Inference.describe_failure(reason)}"
 
   defp error_message({:clone, reason}),
     do: "Could not create the Run's sandbox: #{Clone.describe_failure(reason)}"

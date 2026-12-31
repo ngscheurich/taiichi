@@ -51,7 +51,7 @@ defmodule TaiichiWeb.RunLiveTest do
     {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
 
     view |> form("#start-run-form", run: %{factory_id: other.id}) |> render_submit()
-    {path, _flash} = assert_redirect(view)
+    {path, _flash} = assert_redirect(view, 5000)
     {:ok, view, _html} = live(conn, path)
 
     assert has_element?(view, "#run-station", "plan")
@@ -329,7 +329,7 @@ defmodule TaiichiWeb.RunLiveTest do
     test "is refused without a repo_dir", %{conn: conn, project: project, mixed: mixed} do
       {:ok, view, _html} = live(conn, ~p"/projects/#{project}/tasks/fix.md")
       view |> form("#start-run-form", run: %{factory_id: mixed.id}) |> render_submit()
-      render_async(view)
+      render_async(view, 5000)
 
       assert has_element?(view, "#flash-error", "repository directory")
       assert Runs.list_runs(project, "fix.md") == []

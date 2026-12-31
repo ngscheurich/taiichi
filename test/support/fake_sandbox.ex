@@ -1,7 +1,8 @@
 defmodule Taiichi.FakeSandbox do
   @moduledoc """
   A Sandbox provider whose guest is a directory of this machine, so it protects nothing.
-  The guest's `/workspace` and the seed beside it are paths below that directory.
+  The guest's `/workspace` and what Taiichi puts beside it are paths below that
+  directory.
   """
   @behaviour Taiichi.Sandboxes.Provider
 
@@ -29,10 +30,42 @@ defmodule Taiichi.FakeSandbox do
   def path(name), do: Path.join(Application.fetch_env!(:taiichi, __MODULE__), name)
 
   @impl true
-  def create(name, _sandbox) do
+  def create(name, spec) do
     File.mkdir_p!(path(name))
+
+    for {guest_path, file} <- spec.files do
+      File.mkdir_p!(Path.dirname(path(name) <> guest_path))
+      File.ln_s!(file, path(name) <> guest_path)
+    end
+
     Application.get_env(:taiichi, :fake_sandbox_result, :ok)
   end
+
+  @doc "How often the sandbox was restarted."
+  def restarts(name) do
+    case File.read(path(name) <> ".restarts") do
+      {:ok, marks} -> byte_size(marks)
+      {:error, :enoent} -> 0
+    end
+  end
+
+  @impl true
+  def restart(name, _spec) do
+    File.write!(path(name) <> ".restarts", ".", [:append])
+    Application.get_env(:taiichi, :fake_sandbox_result, :ok)
+  end
+
+  @impl true
+  def command(name, command, opts) do
+    env = Enum.map(opts[:env] || [], fn {name, value} -> "#{name}=#{value}" end)
+    script = ~S(cd "$0" && exec env "$@")
+    dir = inside(name, Keyword.fetch!(opts, :dir))
+    command = Enum.map(command, &inside(name, &1))
+    {:ok, [System.find_executable("sh"), "-c", script, dir] ++ env ++ command}
+  end
+
+  @impl true
+  def host_name, do: "host.example.com"
 
   @impl true
   def exec(name, ["cat", bundle] = command, opts),
@@ -74,7 +107,8 @@ defmodule Taiichi.FakeSandbox do
   def describe_failure(reason), do: "The fake sandbox failed: #{inspect(reason)}"
 
   defp inside(name, "/workspace" <> _ = path), do: path(name) <> path
-  defp inside(name, "/taiichi-seed" <> _ = path), do: path(name) <> path
+  defp inside(name, "/taiichi-" <> _ = path), do: path(name) <> path
+  defp inside(name, "/usr/local/" <> _ = path), do: path(name) <> path
   defp inside(name, "/"), do: path(name)
   defp inside(_name, argument), do: argument
 end

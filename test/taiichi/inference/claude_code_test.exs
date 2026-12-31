@@ -2,7 +2,9 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
   # Not async: the stub replaces `claude` for the whole application.
   use ExUnit.Case
 
+  alias Taiichi.FakeSandbox
   alias Taiichi.Inference.{ClaudeCode, Request}
+  alias Taiichi.Sandboxes.Spec
 
   @moduletag :tmp_dir
   @moduletag :capture_log
@@ -539,5 +541,135 @@ defmodule Taiichi.Inference.ClaudeCodeTest do
 
     agent = start(context.worktree)
     assert_receive {:EXIT, ^agent, {:shutdown, {:not_found, "no-such-claude"}}}, 5000
+  end
+
+  test "does not show the Agent the login that sandboxes use", context do
+    start_with_env("CLAUDE_CODE_OAUTH_TOKEN", "sk-test")
+
+    refute record(context, []).env =~ "CLAUDE_CODE_OAUTH_TOKEN"
+  end
+
+  describe "in a sandbox" do
+    setup %{tmp_dir: tmp_dir} do
+      FakeSandbox.keep_in(Path.join(tmp_dir, "sandboxes"))
+      token = System.get_env("CLAUDE_CODE_OAUTH_TOKEN")
+      System.put_env("CLAUDE_CODE_OAUTH_TOKEN", "sk-test")
+
+      on_exit(fn ->
+        if token,
+          do: System.put_env("CLAUDE_CODE_OAUTH_TOKEN", token),
+          else: System.delete_env("CLAUDE_CODE_OAUTH_TOKEN")
+      end)
+    end
+
+    # Creates the sandbox `box`. Returns what a request for it has.
+    defp sandbox(context, script) do
+      stub_claude(context.tmp_dir, script)
+      {:ok, needs} = ClaudeCode.sandbox_needs()
+
+      section = %{
+        image: "debian",
+        cpus: 1,
+        memory: "1G",
+        policy: :none,
+        allow: [],
+        host_ports: [],
+        secrets: %{}
+      }
+
+      spec = Spec.new(section, needs)
+      :ok = FakeSandbox.create("box", spec)
+      File.mkdir_p!(Path.join(FakeSandbox.path("box"), "workspace"))
+      [worktree_path: "/workspace", sandbox: {"box", spec}]
+    end
+
+    defp port, do: TaiichiWeb.Endpoint.config(:http)[:port]
+
+    defp in_guest(file), do: Path.join([FakeSandbox.path("box"), "workspace", file])
+
+    test "needs its own program, Anthropic, the MCP endpoint, and a login", context do
+      stub_claude(context.tmp_dir, "")
+      File.ln_s!(Path.join(context.tmp_dir, "claude"), Path.join(context.tmp_dir, "link"))
+      Application.put_env(:taiichi, :claude_executable, Path.join(context.tmp_dir, "link"))
+
+      assert ClaudeCode.sandbox_needs() ==
+               {:ok,
+                %{
+                  allow: ["api.anthropic.com"],
+                  host_ports: [port()],
+                  secrets: %{
+                    "CLAUDE_CODE_OAUTH_TOKEN" => %{
+                      from_env: "CLAUDE_CODE_OAUTH_TOKEN",
+                      allow: ["api.anthropic.com"]
+                    }
+                  },
+                  files: %{"/usr/local/bin/claude" => Path.join(context.tmp_dir, "claude")}
+                }}
+
+      System.put_env("CLAUDE_CODE_OAUTH_TOKEN", "")
+      assert ClaudeCode.sandbox_needs() == {:error, :no_token}
+      assert ClaudeCode.describe_failure(:no_token) =~ "claude setup-token"
+    end
+
+    test "runs with the same arguments and input, between two restarts", context do
+      attrs = sandbox(context, "cat > stdin\n" <> @recorder)
+      agent = start(context.worktree, [tools: ["read_repo"], model: "haiku"] ++ attrs)
+
+      assert_receive {:EXIT, ^agent, :normal}, 5000
+      assert_received {:inference, ^agent, {:session, session_id}}
+      assert_received {:inference, ^agent, {:result, %{error?: false}}}
+      assert FakeSandbox.restarts("box") == 2
+
+      assert File.read!(in_guest("stdin")) =~ "Do it"
+      args = in_guest("args") |> File.read!() |> String.split("\n")
+
+      assert ["--session-id", ^session_id] =
+               args |> Enum.drop_while(&(&1 != "--session-id")) |> Enum.take(2)
+
+      assert "Read,Glob,Grep" in args
+      assert File.read!(in_guest("env")) =~ "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+
+      assert %{"mcpServers" => %{"taiichi" => server}} =
+               JSON.decode!(File.read!(in_guest("config")))
+
+      assert server["url"] == "http://host.example.com:#{port()}/mcp"
+      assert server["headers"] == %{"Authorization" => "Bearer s3cret"}
+    end
+
+    test "stopping restarts the sandbox, and only then may another Agent start", context do
+      attrs = sandbox(context, "touch started\n" <> @endless)
+      first = start(context.worktree, attrs)
+      await(fn -> File.exists?(in_guest("started")) end)
+      Application.put_env(:taiichi, :claude_wait, 300)
+      on_exit(fn -> Application.delete_env(:taiichi, :claude_wait) end)
+
+      second = start(context.worktree, attrs)
+      assert_receive {:EXIT, ^second, {:shutdown, :sandbox_in_use}}, 5000
+      assert FakeSandbox.restarts("box") == 1
+
+      ClaudeCode.stop(first)
+      assert FakeSandbox.restarts("box") == 2
+
+      third = start(context.worktree, attrs)
+      await(fn -> FakeSandbox.restarts("box") == 3 end)
+      ClaudeCode.stop(third)
+    end
+
+    test "says so when the sandbox does not start", context do
+      attrs = sandbox(context, "")
+      FakeSandbox.break({:error, :broken})
+      agent = start(context.worktree, attrs)
+
+      assert_receive {:EXIT, ^agent, {:shutdown, reason}}, 5000
+      assert ClaudeCode.describe_failure(reason) =~ "The fake sandbox failed: :broken"
+      refute_received {:inference, ^agent, {:session, _}}
+    end
+  end
+
+  defp await(fun) do
+    if !fun.() do
+      receive do: (:never -> :ok), after: (20 -> :ok)
+      await(fun)
+    end
   end
 end

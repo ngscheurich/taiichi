@@ -6,6 +6,7 @@ defmodule Taiichi.Runs.CloneTest do
 
   alias Taiichi.{FakeSandbox, Git}
   alias Taiichi.Runs.Clone
+  alias Taiichi.Sandboxes.Spec
 
   @moduletag :tmp_dir
 
@@ -26,7 +27,11 @@ defmodule Taiichi.Runs.CloneTest do
     }
   end
 
-  defp create(repo), do: Clone.create(repo, @run_id, "box", %{})
+  defp create(repo) do
+    spec = %Spec{image: "alpine", cpus: 1, memory: "512M", policy: :none}
+    Clone.create(repo, @run_id, "box", spec)
+  end
+
   defp import_commits(repo, opts \\ []), do: Clone.import_commits(repo, @run_id, "box", opts)
   defp tip(repo), do: git!(repo, ["rev-parse", @branch])
   defp refs(repo), do: git!(repo, ["for-each-ref"])

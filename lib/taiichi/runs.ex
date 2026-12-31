@@ -29,7 +29,8 @@ defmodule Taiichi.Runs do
 
   With a `sandbox` section in the Factory, the Run gets a sandbox with a clone instead
   of a worktree, or, keeping no Run, `{:error, {:clone, reason}}`. That may take as long
-  as downloading its image does. The start goes on when the caller ends meanwhile.
+  as downloading its image does. Returns `{:error, {:not_equipped, reason}}` when Agents
+  could not run in one (`Taiichi.Inference.equip/1`). The start goes on when the caller ends meanwhile.
   """
   def start_run(%Scope{user: user}, %Project{} = project, task_path, %Factory{} = factory) do
     version = Factories.latest_version(factory)
@@ -38,17 +39,18 @@ defmodule Taiichi.Runs do
     if definition.agents != %{} and is_nil(project.repo_dir) do
       {:error, :repo_dir_required}
     else
-      with {:ok, run} <- insert_run(user, project, task_path, version, definition),
+      with {:ok, spec} <- Inference.equip(definition.sandbox),
+           {:ok, run} <- insert_run(user, project, task_path, version, definition),
            do:
              Taiichi.Runs.StartSupervisor
-             |> Task.Supervisor.async_nolink(fn -> prepare(run, project, definition) end)
+             |> Task.Supervisor.async_nolink(fn -> prepare(run, project, definition, spec) end)
              |> Task.await(:infinity)
     end
   end
 
   # A process of its own, as a page that is closed must not leave a Run half started.
-  defp prepare(run, project, definition) do
-    with {:ok, run} <- create_workspace(run, project.repo_dir, definition),
+  defp prepare(run, project, definition, spec) do
+    with {:ok, run} <- create_workspace(run, project.repo_dir, spec),
          {:ok, _pid} <- start_process(run.id) do
       notify_arrival(run.id, definition, definition.start)
       {:ok, run}
@@ -90,12 +92,12 @@ defmodule Taiichi.Runs do
   # Runs outside the insert's transaction: checking out a large repository would
   # hold SQLite's write lock. The Run is `:starting` until then, so that a crash
   # never leaves an active one without its worktree or sandbox.
-  defp create_workspace(run, nil, _definition), do: {:ok, run}
+  defp create_workspace(run, nil, _spec), do: {:ok, run}
 
-  defp create_workspace(run, repo_dir, definition) do
+  defp create_workspace(run, repo_dir, spec) do
     created =
       if run.sandbox_name,
-        do: Clone.create(repo_dir, run.id, run.sandbox_name, definition.sandbox),
+        do: Clone.create(repo_dir, run.id, run.sandbox_name, spec),
         else: with({:ok, _output} <- Worktree.create(repo_dir, run.id), do: :ok)
 
     case created do
@@ -384,9 +386,12 @@ defmodule Taiichi.Runs do
   @doc """
   What changed in the Run's worktree since its latest Operation began, for a Run
   loaded by `get_run!/1`, as `Taiichi.Runs.Worktree.diff/2` returns it, or
-  `{:error, :no_base_commit}` when Taiichi does not know where that was. It runs git
+  `{:error, :no_base_commit}` when Taiichi does not know where that was, and
+  `{:error, :sandboxed}` for a sandboxed Run, which has none to show yet. It runs git
   in the calling process, which can take a while in a large repository.
   """
+  def diff(%Run{sandbox_name: name}) when name != nil, do: {:error, :sandboxed}
+
   def diff(%Run{worktree_path: path, operations: operations}) do
     case List.last(operations).base_commit do
       nil -> {:error, :no_base_commit}

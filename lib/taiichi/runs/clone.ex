@@ -20,18 +20,27 @@ defmodule Taiichi.Runs.Clone do
   @timeout to_timeout(minute: 5)
   @max_bundle_bytes 500_000_000
 
+  @doc "Where the clone is in the guest."
+  def dir, do: @dir
+
+  @doc "The last commit that the Run's branch in `repo_dir` has."
+  def head(repo_dir, run_id),
+    do: host_git(repo_dir, ["rev-parse", "--verify", ref(run_id) <> "^{commit}"])
+
+  defp ref(run_id), do: "refs/heads/" <> Worktree.branch(run_id)
+
   @doc """
   Creates the Run's branch from the current `HEAD` of `repo_dir`, the sandbox `name` as
-  the Factory's `sandbox` section says, and a clone in it that holds nothing but that
+  `spec` says, and a clone in it that holds nothing but that
   branch. Commits there are made in the name that Git uses in `repo_dir`. When
   anything fails, neither the branch nor the sandbox is left.
   """
-  def create(repo_dir, run_id, name, sandbox) do
+  def create(repo_dir, run_id, name, spec) do
     branch = Worktree.branch(run_id)
 
     with {:ok, author} <- author(repo_dir),
          {:ok, _output} <- host_git(repo_dir, ["branch", "--no-track", branch, "HEAD"]) do
-      with :ok <- sandbox(Sandboxes.create(name, sandbox)),
+      with :ok <- sandbox(Sandboxes.create(name, spec)),
            :ok <- clone(repo_dir, name, branch, author) do
         :ok
       else
@@ -102,7 +111,7 @@ defmodule Taiichi.Runs.Clone do
   end
 
   defp check_on_branch(run_id, name) do
-    expected = "refs/heads/" <> Worktree.branch(run_id)
+    expected = ref(run_id)
 
     case guest(name, ["git", "rev-parse", "--symbolic-full-name", "HEAD"]) do
       {:ok, ^expected} -> :ok
@@ -117,13 +126,13 @@ defmodule Taiichi.Runs.Clone do
   what the branch already has, and more than `:max_bytes`, by default 500 MB.
   """
   def import_commits(repo_dir, run_id, name, opts \\ []) do
-    ref = "refs/heads/" <> Worktree.branch(run_id)
+    ref = ref(run_id)
     max = Keyword.get(opts, :max_bytes, @max_bundle_bytes)
 
     in_temporary_dir(fn dir ->
       bundle = Path.join(dir, "bundle")
 
-      with {:ok, base} <- host_git(repo_dir, ["rev-parse", "--verify", ref <> "^{commit}"]),
+      with {:ok, base} <- head(repo_dir, run_id),
            {:ok, _} <-
              guest(name, ["git", "bundle", "create", "--quiet", @bundle, ref, "^" <> base]),
            {:ok, _} <- guest(name, ["cat", @bundle], into: bundle, max_bytes: max),

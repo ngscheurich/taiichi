@@ -18,9 +18,13 @@ defmodule Taiichi.Inference.Provider do
   may already be starting the next one: a provider must not start an Agent until
   nothing an earlier one started works in that worktree, nor anything else in the
   session to resume, not even something from an earlier Taiichi.
+
+  With a `sandbox` in the `Request`, the Agent works in that sandbox and in no way on
+  this machine. All of the above holds for the guest.
   """
 
   alias Taiichi.Inference.Request
+  alias Taiichi.Sandboxes.Spec
 
   @typedoc """
   - `:session`: the session's id, as soon as it is known, so that a later
@@ -61,6 +65,12 @@ defmodule Taiichi.Inference.Provider do
   @callback clean_up() :: :ok
 
   @doc """
+  What a sandbox must have for Agents to run in it, or why they could not, such as a
+  login that is missing. Asked as a Run starts and before each Agent does.
+  """
+  @callback sandbox_needs() :: {:ok, Spec.needs()} | {:error, reason :: term()}
+
+  @doc """
   Tells an Agent, in Markdown, what its `tools` allow it to do, how to keep to that,
   and what happens when it does not.
   """
@@ -68,7 +78,7 @@ defmodule Taiichi.Inference.Provider do
 
   @doc """
   Says for a person what the provider's own failure means: the `reason` in an
-  exit with `{:shutdown, reason}` or in `{:error, reason}` from `start_link/1`.
+  exit with `{:shutdown, reason}` or in `{:error, reason}` from another callback.
   """
   @callback describe_failure(reason :: term()) :: String.t()
 end

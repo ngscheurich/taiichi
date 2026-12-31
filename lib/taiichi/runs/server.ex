@@ -13,7 +13,6 @@ defmodule Taiichi.Runs.Server do
   repository's hooks do. A task does that, and the state is `{:completing, station}`
   meanwhile: questions, Stop and Scrap are answered, and anything else waits. A
   sandboxed Run commits in its clone and fetches the commits (`Taiichi.Runs.Clone`).
-  No Agent can work in a sandbox yet, so arriving at an agent Station there is an Andon.
 
   Arriving at an agent Station starts its Agent through the Inference provider,
   as a linked process. The Agent's clean exit completes the Operation with its
@@ -398,13 +397,25 @@ defmodule Taiichi.Runs.Server do
 
   # Before the Agent can commit anything. The Operation before this one has
   # committed everything, so what differs from here is this Operation's work.
-  defp store_base_commit(%{worktree_path: path} = data, %{base_commit: nil}) when path != nil do
-    case Worktree.head(path) do
+  defp store_base_commit(data, %{base_commit: nil}) do
+    head =
+      cond do
+        data.sandbox_name -> Clone.head(repo_dir(data), data.run_id)
+        data.worktree_path -> Worktree.head(data.worktree_path)
+        true -> :none
+      end
+
+    case head do
       {:ok, commit} ->
         Persistence.update_operation(data.operation_id, base_commit: commit)
 
-      {:error, {:git, output}} ->
-        Logger.error("Could not tell where Operation #{data.operation_id} begins: #{output}")
+      {:error, reason} ->
+        Logger.error(
+          "Could not tell where Operation #{data.operation_id} begins: #{inspect(reason)}"
+        )
+
+      :none ->
+        :ok
     end
   end
 
@@ -570,23 +581,26 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
-  # On this machine it would work without the protection that its Factory asks for.
-  defp build_request(%{sandbox_name: name}, _station, _name, _provider, _resume)
-       when name != nil,
-       do: {:error, :no_agents_in_sandbox}
-
-  defp build_request(%{worktree_path: nil}, _station, _name, _provider, _resume),
-    do: {:error, :no_worktree}
+  defp build_request(
+         %{worktree_path: nil, sandbox_name: nil},
+         _station,
+         _name,
+         _provider,
+         _resume
+       ),
+       do: {:error, :no_worktree}
 
   defp build_request(data, station, name, provider, resume) do
     agent = data.definition.agents[name]
 
-    with {:ok, session_id, input} <-
+    with {:ok, spec} <- Inference.equip(data.definition.sandbox),
+         {:ok, session_id, input} <-
            build_input(data, station, provider.describe_tools(agent.tools), resume),
          {:ok, token} <- Runs.issue_operation_token(data.operation_id) do
       {:ok,
        %Inference.Request{
-         worktree_path: data.worktree_path,
+         worktree_path: data.worktree_path || Clone.dir(),
+         sandbox: spec && {data.sandbox_name, spec},
          input: input,
          resume: session_id,
          mcp_token: token,
@@ -602,12 +616,19 @@ defmodule Taiichi.Runs.Server do
 
   defp build_input(data, station, tools, nil) do
     operations = Runs.get_run!(data.run_id).operations
-    rules = RepositoryRules.read(data.worktree_path)
+    rules = repository_rules(data)
 
     with {:ok, task} <- get_task(data),
          do:
            {:ok, nil, AgentInput.build(data.definition, station, task, operations, rules, tools)}
   end
+
+  defp repository_rules(%{sandbox_name: nil} = data), do: RepositoryRules.read(data.worktree_path)
+
+  defp repository_rules(data),
+    do: RepositoryRules.read_commit(repo_dir(data), Worktree.branch(data.run_id))
+
+  defp repo_dir(data), do: Projects.get_project!(data.project_id).repo_dir
 
   defp get_task(data) do
     project = Projects.get_project!(data.project_id)
@@ -779,7 +800,7 @@ defmodule Taiichi.Runs.Server do
     """
 
     if data.sandbox_name do
-      repo_dir = Projects.get_project!(data.project_id).repo_dir
+      repo_dir = repo_dir(data)
       Task.async(fn -> Clone.save(repo_dir, data.run_id, data.sandbox_name, message) end)
     else
       Task.async(fn ->
