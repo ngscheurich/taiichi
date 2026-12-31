@@ -178,7 +178,17 @@ defmodule Taiichi.Runs.WorktreeTest do
   end
 
   # As if Taiichi had been killed while git still checked the worktree out.
-  defp crash_while_starting(%{repo: repo, tmp_dir: tmp_dir} = context) do
+  defp crash_while_starting(context) do
+    end_caller_while_starting(context)
+
+    for pid <- Task.Supervisor.children(Taiichi.Runs.StartSupervisor) do
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    end
+  end
+
+  defp end_caller_while_starting(%{repo: repo, tmp_dir: tmp_dir} = context) do
     hook = Path.join(repo, ".git/hooks/post-checkout")
     File.mkdir_p!(Path.dirname(hook))
     File.write!(hook, "#!/bin/sh\ntouch '#{tmp_dir}/checked-out'\nexec sleep 1\n")
@@ -195,6 +205,16 @@ defmodule Taiichi.Runs.WorktreeTest do
       receive do: (:never -> :ok), after: (20 -> :ok)
       await_file(path)
     end
+  end
+
+  test "a Run goes on starting when whoever asked for it has gone", context do
+    end_caller_while_starting(context)
+    [task] = Task.Supervisor.children(Taiichi.Runs.StartSupervisor)
+    ref = Process.monitor(task)
+    assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 5000
+
+    assert [%{status: :active} = run] = Runs.list_runs(context.project, "fix.md")
+    assert Runs.current_station(run.id) == {:ok, "plan"}
   end
 
   test "a Run whose start a crash cut short is cleaned up on boot", context do

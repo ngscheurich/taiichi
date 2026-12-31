@@ -22,6 +22,9 @@ config :taiichi, worktree_root: Path.join(System.tmp_dir!(), "taiichi-test-workt
 # Agents do nothing unless a test drives them.
 config :taiichi, inference_provider: Taiichi.FakeInference
 
+# A sandbox is a directory. Tests tagged `:sandbox` use the real provider.
+config :taiichi, sandbox_provider: Taiichi.FakeSandbox
+
 # Nothing is ever posted to Slack: tests that set a webhook URL answer the request.
 config :taiichi, slack_req_options: [plug: {Req.Test, Taiichi.Notifications.Slack}]
 

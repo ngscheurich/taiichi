@@ -13,7 +13,7 @@ defmodule Taiichi.Runs do
   alias Taiichi.Accounts.Scope
   alias Taiichi.Factories.{Definition, Factory}
   alias Taiichi.Projects.Project
-  alias Taiichi.Runs.{Activity, Run, Server, Operation, Worktree}
+  alias Taiichi.Runs.{Activity, Clone, Run, Server, Operation, Worktree}
 
   @doc """
   Starts a Run of the Task at `task_path` on the Factory's latest Factory
@@ -26,6 +26,10 @@ defmodule Taiichi.Runs do
   `{:error, {:git, output}}`, keeping no Run, when git cannot create it, and
   `{:error, :repo_dir_required}` when the Factory has Agents but the Project has
   no `repo_dir`.
+
+  With a `sandbox` section in the Factory, the Run gets a sandbox with a clone instead
+  of a worktree, or, keeping no Run, `{:error, {:clone, reason}}`. That may take as long
+  as downloading its image does. The start goes on when the caller ends meanwhile.
   """
   def start_run(%Scope{user: user}, %Project{} = project, task_path, %Factory{} = factory) do
     version = Factories.latest_version(factory)
@@ -35,11 +39,19 @@ defmodule Taiichi.Runs do
       {:error, :repo_dir_required}
     else
       with {:ok, run} <- insert_run(user, project, task_path, version, definition),
-           {:ok, run} <- create_worktree(run, project.repo_dir),
-           {:ok, _pid} <- start_process(run.id) do
-        notify_arrival(run.id, definition, definition.start)
-        {:ok, run}
-      end
+           do:
+             Taiichi.Runs.StartSupervisor
+             |> Task.Supervisor.async_nolink(fn -> prepare(run, project, definition) end)
+             |> Task.await(:infinity)
+    end
+  end
+
+  # A process of its own, as a page that is closed must not leave a Run half started.
+  defp prepare(run, project, definition) do
+    with {:ok, run} <- create_workspace(run, project.repo_dir, definition),
+         {:ok, _pid} <- start_process(run.id) do
+      notify_arrival(run.id, definition, definition.start)
+      {:ok, run}
     end
   end
 
@@ -53,8 +65,7 @@ defmodule Taiichi.Runs do
       status: if(project.repo_dir, do: :starting, else: :active)
     })
     |> Multi.update(:located, fn %{run: run} ->
-      path = if project.repo_dir, do: Worktree.path(run.id)
-      Ecto.Changeset.change(run, worktree_path: path)
+      Ecto.Changeset.change(run, workspace(run, project, definition))
     end)
     |> Multi.insert(:operation, fn %{run: run} ->
       %Operation{run_id: run.id, station: definition.start}
@@ -66,14 +77,29 @@ defmodule Taiichi.Runs do
     end
   end
 
+  defp workspace(_run, %{repo_dir: nil}, _definition), do: []
+  defp workspace(run, _project, %{sandbox: nil}), do: [worktree_path: Worktree.path(run.id)]
+
+  # Random, as another Taiichi, with a database of its own, may have a Run with the same
+  # id on this machine.
+  defp workspace(run, _project, _definition) do
+    random = Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    [sandbox_name: "taiichi-run-#{run.id}-#{random}"]
+  end
+
   # Runs outside the insert's transaction: checking out a large repository would
   # hold SQLite's write lock. The Run is `:starting` until then, so that a crash
-  # never leaves an active one without its worktree.
-  defp create_worktree(run, nil), do: {:ok, run}
+  # never leaves an active one without its worktree or sandbox.
+  defp create_workspace(run, nil, _definition), do: {:ok, run}
 
-  defp create_worktree(run, repo_dir) do
-    case Worktree.create(repo_dir, run.id) do
-      {:ok, _output} ->
+  defp create_workspace(run, repo_dir, definition) do
+    created =
+      if run.sandbox_name,
+        do: Clone.create(repo_dir, run.id, run.sandbox_name, definition.sandbox),
+        else: with({:ok, _output} <- Worktree.create(repo_dir, run.id), do: :ok)
+
+    case created do
+      :ok ->
         activate(run)
 
       {:error, reason} ->
@@ -130,6 +156,13 @@ defmodule Taiichi.Runs do
       nil -> false
       created when run.status == :starting -> DateTime.compare(created, run.inserted_at) != :lt
       created -> DateTime.compare(created, run.updated_at) != :gt
+    end
+  end
+
+  defp remove_left_behind(%{sandbox_name: name} = run) when name != nil do
+    with {:error, reason} <- Clone.remove(name) do
+      Logger.error("Keeping the sandbox left behind by Run #{run.id}: #{inspect(reason)}")
+      :error
     end
   end
 
@@ -256,7 +289,7 @@ defmodule Taiichi.Runs do
 
   @doc """
   Scraps an active Run, for the scope's user, who is not recorded. Its process persists the new status, stops a running
-  Agent, removes the worktree (discarding uncommitted changes, keeping the branch), replies, then
+  Agent, removes the worktree or sandbox (discarding uncommitted changes, keeping the branch), replies, then
   stops. Returns `{:error, {:agent_left_running, os_pids}}` while something of an
   earlier Agent still runs, `{:error, {:off_branch, branch, commit}}` when removing the
   worktree would lose commits, and `{:error, :not_active}` when the Run has no process.
@@ -320,7 +353,9 @@ defmodule Taiichi.Runs do
   in the Run's worktree is committed first; when git cannot, returns
   `{:error, {:git, output}}` and the Operation stays open. So it does with
   `{:error, {:off_branch, branch, commit}}` when the worktree is not on the Run's branch,
-  and with `{:error, :commit_stopped}` when someone scrapped the Run meanwhile. Returns `{:ok, next_station}`;
+  and with `{:error, :commit_stopped}` when someone scrapped the Run meanwhile. In a
+  sandboxed Run the commits are then fetched into `repo_dir`, and what fails is
+  `{:error, {:clone, reason}}`. Returns `{:ok, next_station}`;
   reaching a Final Station, or completing one that is also `start`, completes the Run, removes its worktree and stops its process. Returns
   `{:error, :not_active}` when the Run has no process.
   """

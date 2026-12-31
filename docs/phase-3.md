@@ -100,7 +100,7 @@ The `forge` section illustrates what this phase adds, and its final keys are set
 - The section requires `image`, `cpus`, `memory`, and `policy`, so the network an **Agent** gets is always written down. The image provides Git and the **Project**'s tools.
 - `secrets` maps the name a secret has in the guest to a host environment variable, `from_env`, and the hosts that may receive its value, `allow`. The guest sees only a placeholder. `msb` stores the variable's name, not its value, and reads the value at each start.
 - Each **Run** gets one sandbox, created when the **Run** starts, kept across its **Operations**, and removed when the **Run** completes or is scrapped.
-- The **Run** works in its own clone of the repository, on the sandbox's disk. The clone holds only the **Run**'s branch and its history. Neither the repository nor a worktree is mounted, so an **Agent** cannot see other branches or the repository's configuration.
+- The **Run** works in its own clone of the repository, on the sandbox's disk. The clone holds only the **Run**'s branch and its history. Commits there carry the name and email address that Git uses in the repository, as in Phase 2, so an **Agent** can read both. Neither the repository nor a worktree is mounted, so an **Agent** cannot see other branches or the repository's configuration.
 - Taiichi never runs Git on the host in a directory that an **Agent** can write to. After each **Operation** it commits inside the sandbox, exports the new commits as a Git bundle, and fetches only the **Run**'s branch from it into the repository. The fetch checks every object and refuses rewritten history. A refused import is an **Andon**. See [ADR 0002](./adrs/0002-import-sandboxed-work-as-git-bundles.md).
 - Diffs, and the repository's rules for **Agents**, are read from the imported commits.
 - An **Agent** may commit in its clone. The repository's hooks run there only if something in the sandbox sets them up, and commits are not signed with the user's key.
@@ -109,6 +109,7 @@ The `forge` section illustrates what this phase adds, and its final keys are set
 - A **Project**'s setup command ([#22](https://github.com/ngscheurich/taiichi/issues/22)) runs inside the sandbox.
 - Taiichi always allows Anthropic's API and its own MCP endpoint, so a **Factory** lists only what the **Project** needs. `policy: none` allows nothing but those two.
 - Taiichi restarts the sandbox before it starts an **Agent** in one that has already been used, whether for a retry, a resume, or the next **Operation**. This ends whatever an earlier **Agent** left running, and keeps the files and Claude's session.
+- Until **Agents** run in the sandbox, arriving at an **Agent**'s **Station** in a sandboxed **Run** is an **Andon**. The **Agent** does not start on the host instead.
 - Commands run with `msb exec --stream`, which carries stdin and stdout without a terminal. Phase 2 writes an **Agent**'s input to stdin, so `--no-stdin` cannot be used for `claude`.
 - `msb exec` exits with the guest command's exit code. Killing `msb exec` ends the guest command without passing it the signal, but a process that the command detached with `setsid` keeps running until the sandbox stops.
 
@@ -142,13 +143,14 @@ A third spike, on 2026-12-30, ran the current design with a real sandbox.
 - A nested repository that the guest created did nothing on the host. A changed hook ran on the host in a worktree checked out from the branch, but not with `core.hooksPath=/dev/null`.
 - A bundle could not move another branch. Rewritten history, a tree containing `.git`, and random data were all refused.
 
+The attacks from these spikes are automated tests of Taiichi's own code, each with a control that shows the attack working without the protection. `mix test --only sandbox` runs a **Run** and the three network policies in real sandboxes, and needs `msb`, KVM, and the network. `mix precommit` leaves those out.
+
 ## To verify
 
 Each check belongs to the issue for the work it affects, and that issue is not done until the check passes.
 
 | Check | When |
 | --- | --- |
-| The attacks from the spikes fail against Taiichi's own code, as automated tests | While building the Sandbox provider |
 | The memory that a full **Operation** needs, including the **Project**'s tests | With the first real **Run** in a sandbox |
 | The name Shortcut's API gives the done state type. Its spec says "Finished" in one place and `done` in another. | At the start of the Shortcut provider |
 | A pull request opened by Taiichi is linked to its story | Once the Shortcut and GitHub providers both work |

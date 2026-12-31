@@ -24,7 +24,7 @@ defmodule Taiichi.Runs.Worktree do
   Commits everything in the worktree at `path`. The commit may be empty, so
   every Operation has one. The repository's hooks may take their time: each of git's
   steps has as long as the `:commit_timeout` application setting says, in
-  milliseconds, or five minutes. `Taiichi.Git.cancel/1` ends it early.
+  milliseconds, or five minutes. `Taiichi.Command.cancel/1` ends it early.
 
   Returns `{:error, {:off_branch, branch, commit}}` when the worktree is not on the
   Run's branch, as a commit there would be lost with the worktree, and
@@ -197,7 +197,8 @@ defmodule Taiichi.Runs.Worktree do
          do: Git.run(path, ["worktree", "remove", "--force", path])
   end
 
-  defp root do
+  @doc "The directory that holds the worktrees."
+  def root do
     Application.get_env(:taiichi, :worktree_root) ||
       Path.join(:filename.basedir(:user_data, "taiichi"), "worktrees")
   end

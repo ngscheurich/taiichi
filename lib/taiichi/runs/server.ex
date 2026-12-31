@@ -11,7 +11,9 @@ defmodule Taiichi.Runs.Server do
 
   Completing an Operation first commits the worktree, which can take as long as the
   repository's hooks do. A task does that, and the state is `{:completing, station}`
-  meanwhile: questions, Stop and Scrap are answered, and anything else waits.
+  meanwhile: questions, Stop and Scrap are answered, and anything else waits. A
+  sandboxed Run commits in its clone and fetches the commits (`Taiichi.Runs.Clone`).
+  No Agent can work in a sandbox yet, so arriving at an agent Station there is an Andon.
 
   Arriving at an agent Station starts its Agent through the Inference provider,
   as a linked process. The Agent's clean exit completes the Operation with its
@@ -42,12 +44,13 @@ defmodule Taiichi.Runs.Server do
   require Logger
 
   alias Taiichi.Factories.Definition
-  alias Taiichi.{Git, Inference, Notifications, Projects, Runs, Tasks}
+  alias Taiichi.{Command, Inference, Notifications, Projects, Runs, Tasks}
 
   alias Taiichi.Runs.{
     Activity,
     AgentInput,
     Andon,
+    Clone,
     Inspection,
     Operation,
     Persistence,
@@ -87,6 +90,7 @@ defmodule Taiichi.Runs.Server do
        project_id: run.project_id,
        task_path: run.task_path,
        worktree_path: run.worktree_path,
+       sandbox_name: run.sandbox_name,
        agent: nil,
        completion: nil
      }, [@start_agent]}
@@ -133,7 +137,7 @@ defmodule Taiichi.Runs.Server do
     Process.demonitor(ref, [:flush])
 
     case result do
-      {:ok, _output} -> finish_completion(data, station, completion)
+      :ok -> finish_completion(data, station, completion)
       {:error, reason} -> fail(data, station, completion.by, reason)
     end
   end
@@ -286,7 +290,7 @@ defmodule Taiichi.Runs.Server do
       # Stopping an Agent may fail, and it may still have waited for an earlier one.
       case check_left_running(%{data | agent: nil}) do
         :ok ->
-          remove_worktree(data)
+          remove_workspace(data)
 
         {:error, reason} ->
           Logger.error("Keeping the worktree of Run #{data.run_id}: #{inspect(reason)}")
@@ -566,6 +570,11 @@ defmodule Taiichi.Runs.Server do
     end
   end
 
+  # On this machine it would work without the protection that its Factory asks for.
+  defp build_request(%{sandbox_name: name}, _station, _name, _provider, _resume)
+       when name != nil,
+       do: {:error, :no_agents_in_sandbox}
+
   defp build_request(%{worktree_path: nil}, _station, _name, _provider, _resume),
     do: {:error, :no_worktree}
 
@@ -699,8 +708,8 @@ defmodule Taiichi.Runs.Server do
           next: next
         }
 
-        if data.worktree_path do
-          commit = commit_worktree(data, station, operator, tree)
+        if data.worktree_path || data.sandbox_name do
+          commit = commit_work(data, station, operator, tree)
           data = %{data | completion: Map.put(completion, :commit, commit)}
           {:next_state, {:completing, station}, data}
         else
@@ -718,7 +727,7 @@ defmodule Taiichi.Runs.Server do
 
     case Persistence.complete_operation(data.run_id, data.operation_id, completion, final?) do
       {:ok, changes} ->
-        if final?, do: remove_worktree(data)
+        if final?, do: remove_workspace(data)
         Runs.broadcast(data.run_id, :run_changed)
 
         replies =
@@ -760,7 +769,7 @@ defmodule Taiichi.Runs.Server do
 
   defp by_agent?(%{by: {by, _}}), do: by == :agent
 
-  defp commit_worktree(data, station, operator, tree) do
+  defp commit_work(data, station, operator, tree) do
     message = """
     Complete #{station} in Run #{data.run_id}
 
@@ -769,22 +778,37 @@ defmodule Taiichi.Runs.Server do
     Operator: #{operator_name(operator)}
     """
 
-    Task.async(fn -> Worktree.commit(data.worktree_path, data.run_id, message, tree) end)
+    if data.sandbox_name do
+      repo_dir = Projects.get_project!(data.project_id).repo_dir
+      Task.async(fn -> Clone.save(repo_dir, data.run_id, data.sandbox_name, message) end)
+    else
+      Task.async(fn ->
+        with {:ok, _output} <-
+               Worktree.commit(data.worktree_path, data.run_id, message, tree),
+             do: :ok
+      end)
+    end
   end
 
   # Returns once git and its hooks have ended.
   defp cancel_commit(%{commit: commit}) do
-    Git.cancel(commit.pid)
+    Command.cancel(commit.pid)
     Task.yield(commit, to_timeout(second: 10)) || Task.shutdown(commit, :brutal_kill)
   end
 
   defp operator_name({:agent, name}), do: name
   defp operator_name(user), do: user.email
 
-  # The Run has already ended, so a worktree git cannot remove is only logged.
-  defp remove_worktree(%{worktree_path: nil}), do: :ok
+  # The Run has already ended, so what cannot be removed is only logged.
+  defp remove_workspace(%{sandbox_name: name} = data) when name != nil do
+    with {:error, reason} <- Clone.remove(name) do
+      Logger.error("Could not remove the sandbox of Run #{data.run_id}: #{inspect(reason)}")
+    end
+  end
 
-  defp remove_worktree(data) do
+  defp remove_workspace(%{worktree_path: nil}), do: :ok
+
+  defp remove_workspace(data) do
     with {:error, reason} <- Worktree.remove(data.worktree_path, data.run_id) do
       Logger.error("Could not remove the worktree of Run #{data.run_id}: #{inspect(reason)}")
     end

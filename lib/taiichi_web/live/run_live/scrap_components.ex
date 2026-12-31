@@ -3,7 +3,7 @@ defmodule TaiichiWeb.RunLive.ScrapComponents do
   use TaiichiWeb, :html
 
   attr :id, :string, required: true
-  attr :worktree_path, :string, required: true, doc: "the Run's, or nil when it has none"
+  attr :run, :any, required: true
   attr :class, :any, default: nil
 
   @doc "The button that a panel ends with, for a Run that waits for a person."
@@ -13,7 +13,7 @@ defmodule TaiichiWeb.RunLive.ScrapComponents do
       id={@id}
       type="button"
       phx-click="scrap"
-      data-confirm={scrap_warning(@worktree_path)}
+      data-confirm={scrap_warning(@run)}
       class={["btn btn-ghost btn-sm text-error", @class]}
     >
       <.icon name="hero-x-circle" class="size-4" /> Scrap the Run
@@ -22,9 +22,14 @@ defmodule TaiichiWeb.RunLive.ScrapComponents do
   end
 
   @doc "What a person confirms before the Run is scrapped."
-  def scrap_warning(nil), do: "Scrap this Run? It cannot be resumed."
+  def scrap_warning(%{sandbox_name: name}) when name != nil do
+    "Scrap this Run? It cannot be resumed, and its sandbox is removed. " <>
+      "The branch keeps the work of completed Operations."
+  end
 
-  def scrap_warning(_worktree_path) do
+  def scrap_warning(%{worktree_path: nil}), do: "Scrap this Run? It cannot be resumed."
+
+  def scrap_warning(_run) do
     "Scrap this Run? It cannot be resumed, and uncommitted changes in its worktree are lost."
   end
 end

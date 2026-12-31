@@ -2,7 +2,7 @@
 
 > A guide to writing idiomatic Elixir for Taiichi, drawn from the Elixir team's own guides ([naming conventions](https://hexdocs.pm/elixir/naming-conventions.html), the anti-pattern pages for [code](https://hexdocs.pm/elixir/code-anti-patterns.html), [design](https://hexdocs.pm/elixir/design-anti-patterns.html), [processes](https://hexdocs.pm/elixir/process-anti-patterns.html), and [macros](https://hexdocs.pm/elixir/macro-anti-patterns.html), [writing documentation](https://hexdocs.pm/elixir/writing-documentation.html), and [gradual set-theoretic types](https://hexdocs.pm/elixir/gradual-set-theoretic-types.html)), the docs of the libraries Taiichi is built on, the [community style guide](https://github.com/christopheradams/elixir_style_guide), and long-form writing by [Saša Jurić](https://www.theerlangelist.com/article/spawn_or_not), [José Valim](https://dashbit.co/blog/mocks-and-explicit-contracts), and [Chris Keathley](https://keathley.io/blog/good-and-bad-elixir.html). For prose in comments and docs, see [`prose.md`](prose.md); for what the pages show people, see [`accessibility.md`](accessibility.md).
 
-Taiichi is one Phoenix application on one machine. It serves its pages with LiveView, keeps its data in one SQLite database through Ecto, and runs one `:gen_statem` process per active Run, `Taiichi.Runs.Server`. An Agent runs as a `claude -p` operating system process, started through erlexec, and it reaches back into Taiichi through an MCP endpoint. Notifications go to Slack through Req. Tasks, Reviews, Notifications, and Inference sit behind behaviours, so other providers can be added later. Most of the Elixir-specific design pressure falls in three places: keeping a Run's writes in its one process while pages read freely, running and stopping operating system processes so nothing outlives what started it, and testing all of it against a database that allows one writer at a time.
+Taiichi is one Phoenix application on one machine. It serves its pages with LiveView, keeps its data in one SQLite database through Ecto, and runs one `:gen_statem` process per active Run, `Taiichi.Runs.Server`. An Agent runs as a `claude -p` operating system process, started through erlexec, and it reaches back into Taiichi through an MCP endpoint. Notifications go to Slack through Req. Tasks, Reviews, Notifications, Inference, and Sandboxes sit behind behaviours, so other providers can be added later. Most of the Elixir-specific design pressure falls in three places: keeping a Run's writes in its one process while pages read freely, running and stopping operating system processes so nothing outlives what started it, and testing all of it against a database that allows one writer at a time.
 
 The guide is written for whoever writes Taiichi next, person or coding agent. It assumes you know Elixir, OTP, Ecto, and Phoenix, so it spends its words on conventions and reasons, not on teaching them. Read sections 1 to 5 before your first module. Then go to whichever layer your task touches, and read section 19 for the conventions Taiichi has adopted and section 20 for the questions it hasn't settled. Where this guide and the Elixir team's guides disagree, the Elixir team wins, and this guide should be fixed.
 
@@ -29,6 +29,7 @@ lib/
     reviews.ex  reviews/    # the Review provider behaviour and Reviews.Local
     notifications.ex  notifications/   # the Notification provider and Slack
     inference.ex  inference/           # the Inference provider and ClaudeCode
+    sandboxes.ex  sandboxes/           # the Sandbox provider and Microsandbox
     runs.ex                 # Taiichi.Runs: the public API for Runs
     runs/
       run.ex  operation.ex  andon.ex  inspection.ex  ...   # Ecto schemas
@@ -36,6 +37,8 @@ lib/
       persistence.ex        # what that process reads and writes
       supervision.ex        # the Runs supervisor and the rebuild at boot
       worktree.ex           # a Run's Git worktree
+      clone.ex              # a sandboxed Run's clone, and what crosses from it
+    command.ex              # programs with a limit on time and output
     git.ex                  # the `git` command line
     repo.ex                 # Taiichi.Repo, the Ecto repo
   taiichi_web/
@@ -58,6 +61,7 @@ Common commands:
 | Run the server | `mix phx.server` |
 | Interactive shell with the server running | `iex -S mix phx.server` |
 | Test | `mix test` |
+| Test with real sandboxes, which needs `msb` and KVM | `mix test --only sandbox` |
 | Rerun only the failures | `mix test --failed` |
 | Test one file | `mix test test/taiichi/git_test.exs` |
 | Read a task's docs and options before using it | `mix help <task>` |
@@ -288,6 +292,7 @@ Taiichi's own processes each answer one runtime need:
 | `Runs.Server` | one per active Run | Writes to one Run happen one at a time, without locks, and one Run's crash can't touch another. |
 | `Inference.ClaudeCode` | one per working Agent | It owns the `claude` process and turns its output into events for the Run. |
 | The commit `Task` | one while an Operation completes | A commit can take as long as the repository's hooks do, and the Run's process keeps answering meanwhile. |
+| The start `Task` | one while a Run starts | Making a sandbox can take minutes, and must go on when the page that asked is closed. |
 | A notification `Task` | one per Notification | Sending to Slack must never hold up the Run that caused it. |
 | A LiveView | one per open page | Phoenix's choice: each page keeps its own state and subscriptions. |
 
@@ -347,6 +352,7 @@ children =
     {Phoenix.PubSub, name: Taiichi.PubSub},
     {Registry, keys: :unique, name: Taiichi.Runs.Registry},
     {Task.Supervisor, name: Taiichi.Notifications.TaskSupervisor},
+    {Task.Supervisor, name: Taiichi.Runs.StartSupervisor},
     TaiichiWeb.Endpoint,
     Taiichi.Runs.Supervision
   ]
@@ -357,13 +363,14 @@ children =
 
 ## 10. Operating system processes: Git and `claude`
 
-Taiichi runs two programs: `git`, through `Taiichi.Git`, and `claude`, through erlexec in `Taiichi.Inference.ClaudeCode`. Both follow the same rules.
+Taiichi runs three programs: `git`, through `Taiichi.Git`, `msb`, through `Taiichi.Sandboxes.Microsandbox`, and `claude`, through erlexec in `Taiichi.Inference.ClaudeCode`. The first two run through `Taiichi.Command`. All follow the same rules.
 
-- **Arguments travel as a list, never as a command line built from strings.** `Taiichi.Git` runs `/bin/sh -c 'exec git "$@" </dev/null'` and passes Git's arguments as separate positional parameters, so a branch name or path from a Task can't become a command. `System.cmd/3`, used for `ps` and `kill`, takes a list too ([`System.cmd/3`](https://hexdocs.pm/elixir/System.html#cmd/3)). Never `:os.cmd/1` or `System.shell/2` with interpolated input.
+- **Arguments travel as a list, never as a command line built from strings.** `Taiichi.Command` runs `/bin/sh -c 'exec "$@" </dev/null'` and passes the program and its arguments as separate positional parameters, so a branch name or path from a Task can't become a command. `System.cmd/3`, used for `ps` and `kill`, takes a list too ([`System.cmd/3`](https://hexdocs.pm/elixir/System.html#cmd/3)). Never `:os.cmd/1` or `System.shell/2` with interpolated input.
 - **Nothing can wait for a person.** Git runs with empty input, `GIT_TERMINAL_PROMPT=0`, and no `GPG_TTY`, so a credential prompt or a signing program fails instead of hanging. `GIT_DIR`, `GIT_INDEX_FILE`, and `GIT_WORK_TREE` are removed from its environment, because they would point every command at the repository of a hook Taiichi was started from.
 - **Every run has a limit.** `Git.run/3` stops Git after `:timeout` milliseconds, five minutes by default, and `Git.run_limited/3` also after `:max_bytes` of output. `claude` runs until its Agent finishes or a person stops it, and `stop/1` ends its whole process group.
 - **Check the exit status every time.** `System.cmd/3` returns `{output, status}` and doesn't raise on a non-zero status.
-- **Nothing a program starts outlives it.** `claude` runs in a process group of its own, with erlexec's `:kill_group` and `{:kill_timeout, @kill_timeout_seconds}`, so stopping it sends `SIGTERM` to the group and then `SIGKILL`. The Bash commands `claude` runs start sessions of their own, outside that group, so each inherits an environment variable naming its worktree, by which `left_running/1` finds and ends what is left. The `Taiichi.Inference.Provider` moduledoc states this contract for every provider.
+- **Git never runs on the host in a directory that a sandbox's guest can write to**, and runs without hooks for a sandboxed Run. `Runs.Clone` is the only module that handles what comes out of a sandbox.
+- **Nothing a program starts outlives it**, except a sandbox, which lasts until its Run ends. `claude` runs in a process group of its own, with erlexec's `:kill_group` and `{:kill_timeout, @kill_timeout_seconds}`, so stopping it sends `SIGTERM` to the group and then `SIGKILL`. The Bash commands `claude` runs start sessions of their own, outside that group, so each inherits an environment variable naming its worktree, by which `left_running/1` finds and ends what is left. The `Taiichi.Inference.Provider` moduledoc states this contract for every provider.
 - **Secrets stay out of a program's environment.** `claude` starts without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or `TAIICHI_SLACK_WEBHOOK_URL`.
 - **Find the program when it is needed.** `ClaudeCode` calls `System.find_executable/1` each time an Agent starts, on the `:claude_executable` setting or `claude`, so a missing program is an Andon that names it rather than a crash at boot.
 
@@ -408,13 +415,13 @@ A LiveView calls contexts and renders what they return. It holds no rules of its
 
 ## 13. Behaviours: the providers
 
-Taiichi talks to each outside dimension through a behaviour, so a new provider doesn't change the core: `Taiichi.Tasks.Provider`, `Taiichi.Reviews.Provider`, `Taiichi.Notifications.Provider`, and `Taiichi.Inference.Provider`. An implementation declares `@behaviour` and marks each callback `@impl`, and the compiler warns if one is missing or misspelled.
+Taiichi talks to each outside dimension through a behaviour, so a new provider doesn't change the core: `Taiichi.Tasks.Provider`, `Taiichi.Reviews.Provider`, `Taiichi.Notifications.Provider`, `Taiichi.Inference.Provider`, and `Taiichi.Sandboxes.Provider`. An implementation declares `@behaviour` and marks each callback `@impl`, and the compiler warns if one is missing or misspelled.
 
 - **The context module stands in front of its provider.** The rest of the code calls `Taiichi.Tasks.get_task/2` or `Taiichi.Notifications.notify/3`, never `Tasks.Local` or `Notifications.Slack`.
-- **Each provider is named as a literal module.** Tasks, Reviews, and Notifications each have one provider, fixed in a module attribute (`@provider Local`). Inference reads `:inference_provider` from the application environment, so tests can put `Taiichi.FakeInference` there (`config/test.exs`).
+- **Each provider is named as a literal module.** Tasks, Reviews, and Notifications each have one provider, fixed in a module attribute (`@provider Local`). Inference and Sandboxes read `:inference_provider` and `:sandbox_provider` from the application environment, so tests can put `Taiichi.FakeInference` and `Taiichi.FakeSandbox` there (`config/test.exs`).
 - **Callbacks speak in domain terms.** The Inference provider takes a `Request` and sends `{:inference, pid, event}` messages about sessions, Activity, and results; `claude`'s stream-json stays inside `ClaudeCode`.
 - **A behaviour's moduledoc states the contract a provider must keep**, beyond what types can say: when its process ends, with which reason, and what it may leave running.
-- **No behaviour without a reason.** These four exist because each is a dimension Taiichi expects to grow. A module with one implementation and no plans for another stays a plain module.
+- **No behaviour without a reason.** These five exist because each is a dimension Taiichi expects to grow. A module with one implementation and no plans for another stays a plain module.
 
 ## 14. The outside world: Slack and the MCP endpoint
 
@@ -493,6 +500,7 @@ Rules that need no database are tested without one. `Definition` parses YAML and
 A fake follows José Valim's rule: a mock is a noun, a module that implements an explicit contract, never a verb that patches an existing module at runtime ([Mocks and explicit contracts](https://dashbit.co/blog/mocks-and-explicit-contracts)).
 
 - **The Inference provider is faked by `Taiichi.FakeInference`**, a hand-written module that implements `Taiichi.Inference.Provider`. A test calls `observe/0` to receive each Agent that starts, then drives it with `emit/2` and `finish/2`.
+- **A sandbox is faked by `Taiichi.FakeSandbox`**, whose guest is a directory. It protects nothing, so tests of the boundary itself use the real provider and the tag `:sandbox`.
 - **Slack is stubbed with `Req.Test`.** `config/test.exs` points Req at `{Req.Test, Taiichi.Notifications.Slack}`, and a test sets the answer with `Req.Test.stub/2` ([`Req.Test`](https://hexdocs.pm/req/Req.Test.html)).
 - **Git is real.** `DataCase.git_repo_fixture/1` makes a repository in the test's `tmp_dir`, and `test_helper.exs` sets `GIT_CEILING_DIRECTORIES` so a broken checkout can't lead Git up to Taiichi's own repository.
 - **`claude` is replaced by a stub program** in `claude_code_test.exs`, so the provider's handling of a real operating system process is tested without an account.

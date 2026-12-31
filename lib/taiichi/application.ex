@@ -19,6 +19,7 @@ defmodule Taiichi.Application do
         {Phoenix.PubSub, name: Taiichi.PubSub},
         {Registry, keys: :unique, name: Taiichi.Runs.Registry},
         {Task.Supervisor, name: Taiichi.Notifications.TaskSupervisor},
+        {Task.Supervisor, name: Taiichi.Runs.StartSupervisor},
         # Start a worker by calling: Taiichi.Worker.start_link(arg)
         # {Taiichi.Worker, arg},
         TaiichiWeb.Endpoint,

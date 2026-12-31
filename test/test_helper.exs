@@ -2,5 +2,6 @@
 # must not lead git up to it.
 System.put_env("GIT_CEILING_DIRECTORIES", Path.expand("../tmp", __DIR__))
 
-ExUnit.start()
+# These need `msb` and KVM: `mix test --only sandbox`.
+ExUnit.start(exclude: [:sandbox])
 Ecto.Adapters.SQL.Sandbox.mode(Taiichi.Repo, :manual)

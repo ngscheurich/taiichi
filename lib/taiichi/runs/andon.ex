@@ -11,7 +11,7 @@ defmodule Taiichi.Runs.Andon do
   """
   use Ecto.Schema
 
-  alias Taiichi.Runs.{Excerpt, Worktree}
+  alias Taiichi.Runs.{Clone, Excerpt, Worktree}
 
   schema "andons" do
     field :cause, :string
@@ -52,6 +52,11 @@ defmodule Taiichi.Runs.Andon do
   defp describe(:no_inference_provider, _provider), do: "No Inference provider is configured."
   defp describe(:no_worktree, _provider), do: "This Run has no worktree for an Agent to work in."
 
+  defp describe(:no_agents_in_sandbox, _provider) do
+    "This Factory has a `sandbox` section, and Taiichi cannot run Agents in a sandbox yet. " <>
+      "Remove the section to run them on this machine, and start a new Run."
+  end
+
   defp describe(:task_not_found, _provider),
     do: "The Task's file is missing from the Task directory, so the Agent could not start."
 
@@ -64,6 +69,13 @@ defmodule Taiichi.Runs.Andon do
     do: with_detail("The Agent reported an error.", message)
 
   defp describe({:git, output}, _provider), do: not_committed(output)
+
+  defp describe({:clone, reason}, _provider) do
+    with_detail(
+      "The Agent finished, but its work could not be brought out of the sandbox.",
+      Clone.describe_failure(reason)
+    )
+  end
 
   defp describe(:commit_stopped, _provider),
     do: not_committed("The commit was stopped, to scrap the Run.")

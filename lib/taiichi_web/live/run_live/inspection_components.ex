@@ -19,7 +19,7 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
 
   attr :edit_form, :any, required: true
   attr :feedback_form, :any, required: true
-  attr :worktree_path, :string, required: true
+  attr :run, :any, required: true
   slot :take_over, required: true, doc: "the form that completes the Operation"
 
   # Every action names the Inspection it was rendered for, so that one from a page
@@ -126,11 +126,11 @@ defmodule TaiichiWeb.RunLive.InspectionComponents do
         >
           <p class="mb-3 text-sm">
             Work in
-            <code id="inspection-worktree" class="select-all break-all font-mono text-xs">{@worktree_path}</code>
+            <code id="inspection-worktree" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
           </p>
           {render_slot(@take_over)}
         </.disclosure>
-        <.scrap_button id="scrap-inspected-run" worktree_path={@worktree_path} class="mt-4" />
+        <.scrap_button id="scrap-inspected-run" run={@run} class="mt-4" />
       </div>
     </section>
     """

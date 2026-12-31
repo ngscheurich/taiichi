@@ -7,7 +7,7 @@ defmodule TaiichiWeb.RunLive.Show do
   @page 100
 
   alias Taiichi.{Projects, Reviews, Runs, Tasks}
-  alias Taiichi.Runs.{Activity, Operation, Worktree}
+  alias Taiichi.Runs.{Activity, Clone, Operation, Worktree}
 
   import TaiichiWeb.RunLive.{InspectionComponents, ScrapComponents}
 
@@ -26,7 +26,7 @@ defmodule TaiichiWeb.RunLive.Show do
             :if={@run.status == :active}
             id="scrap-run"
             phx-click="scrap"
-            data-confirm={scrap_warning(@run.worktree_path)}
+            data-confirm={scrap_warning(@run)}
           >
             <.icon name="hero-x-circle" /> Scrap
           </.button>
@@ -37,7 +37,7 @@ defmodule TaiichiWeb.RunLive.Show do
       </.header>
 
       <dl
-        :if={@run.worktree_path}
+        :if={@run.worktree_path || @run.sandbox_name}
         id="run-location"
         class="-mt-2 mb-6 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm"
       >
@@ -53,8 +53,12 @@ defmodule TaiichiWeb.RunLive.Show do
             class="select-all break-all font-mono text-xs"
           >{@project.repo_dir}</code>
         </dd>
-        <dt class="opacity-60">Worktree</dt>
-        <dd class="min-w-0">
+        <dt :if={@run.sandbox_name} class="opacity-60">Sandbox</dt>
+        <dd :if={@run.sandbox_name} class="min-w-0">
+          <code id="run-sandbox" class="select-all break-all font-mono text-xs">{@run.sandbox_name}</code>
+        </dd>
+        <dt :if={@run.worktree_path} class="opacity-60">Worktree</dt>
+        <dd :if={@run.worktree_path} class="min-w-0">
           <%= cond do %>
             <% @run.status in [:starting, :active] or @worktree_on_disk? -> %>
               <code id="run-worktree-path" class="select-all break-all font-mono text-xs">{@run.worktree_path}</code>
@@ -154,7 +158,7 @@ defmodule TaiichiWeb.RunLive.Show do
         diff={@diff}
         edit_form={@edit_form}
         feedback_form={@feedback_form}
-        worktree_path={@run.worktree_path}
+        run={@run}
       >
         <:take_over><.completion_form form={@form} current={@current} /></:take_over>
       </.inspection_panel>
@@ -647,7 +651,7 @@ defmodule TaiichiWeb.RunLive.Show do
       </div>
 
       <div class="mt-6 border-t border-base-300 pt-6">
-        <.scrap_button id="scrap-stopped-run" worktree_path={@run.worktree_path} />
+        <.scrap_button id="scrap-stopped-run" run={@run} />
       </div>
     </section>
     """
@@ -773,6 +777,9 @@ defmodule TaiichiWeb.RunLive.Show do
     do: Worktree.describe_off_branch(branch, commit)
 
   defp error_message({:git, output}), do: "Could not commit the worktree: #{output}"
+
+  defp error_message({:clone, reason}),
+    do: "Could not bring the work out of the sandbox: #{Clone.describe_failure(reason)}"
 
   defp error_message(:commit_stopped),
     do: "Could not commit the worktree: The commit was stopped, to scrap the Run."

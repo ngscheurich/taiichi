@@ -2,7 +2,7 @@ defmodule TaiichiWeb.TaskLive.Show do
   use TaiichiWeb, :live_view
 
   alias Taiichi.{Factories, Projects, Runs, Tasks}
-  alias Taiichi.Runs.Worktree
+  alias Taiichi.Runs.{Clone, Worktree}
 
   @impl true
   def render(assigns) do
@@ -57,11 +57,17 @@ defmodule TaiichiWeb.TaskLive.Show do
             />
           </div>
           <div class="mb-3">
-            <.button id="start-run" variant="primary" phx-disable-with="Starting...">
+            <.button id="start-run" variant="primary" disabled={@starting?}>
               <.icon name="hero-play" /> Start Run
             </.button>
           </div>
         </.form>
+
+        <p id="run-starting" role="status" class="text-sm">
+          <span :if={@starting?}>
+            Starting the Run. In a sandbox, this can take minutes the first time an image is used.
+          </span>
+        </p>
 
         <ul id="runs" phx-update="stream" class="divide-y divide-base-300">
           <li id="runs-empty" class="hidden only:block py-6 text-sm opacity-70">
@@ -77,7 +83,7 @@ defmodule TaiichiWeb.TaskLive.Show do
                 <span class="opacity-70">· {run.factory_version.factory.name}</span>
                 <span class="run-started block text-xs opacity-60">
                   Started {Calendar.strftime(run.inserted_at, "%Y-%m-%d %H:%M UTC")}
-                  <span :if={run.worktree_path}>
+                  <span :if={run.worktree_path || run.sandbox_name}>
                     · <code data-run-branch class="font-mono">{Worktree.branch(run.id)}</code>
                   </span>
                 </span>
@@ -108,7 +114,7 @@ defmodule TaiichiWeb.TaskLive.Show do
 
     {:ok,
      socket
-     |> assign(:page_title, title)
+     |> assign(page_title: title, starting?: false)
      |> assign(project: project, path: path, task: task)
      |> assign(:factories, Factories.list_factories())
      |> assign(:form, to_form(%{"factory_id" => project.default_factory_id}, as: :run))
@@ -121,17 +127,31 @@ defmodule TaiichiWeb.TaskLive.Show do
 
     %{current_scope: scope, project: project, path: path} = socket.assigns
 
-    case Runs.start_run(scope, project, path, factory) do
-      {:ok, run} ->
-        {:noreply, push_navigate(socket, to: ~p"/runs/#{run}")}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, error_message(reason))}
-    end
+    {:noreply,
+     socket
+     |> clear_flash()
+     |> assign(:starting?, true)
+     |> start_async(:start_run, fn -> Runs.start_run(scope, project, path, factory) end)}
   end
+
+  @impl true
+  def handle_async(:start_run, {:ok, {:ok, run}}, socket),
+    do: {:noreply, push_navigate(socket, to: ~p"/runs/#{run}")}
+
+  def handle_async(:start_run, {:ok, {:error, reason}}, socket),
+    do: {:noreply, start_failed(socket, error_message(reason))}
+
+  def handle_async(:start_run, {:exit, _reason}, socket),
+    do: {:noreply, start_failed(socket, "Could not start the Run.")}
+
+  defp start_failed(socket, message),
+    do: socket |> assign(:starting?, false) |> put_flash(:error, message)
 
   defp error_message(:repo_dir_required),
     do: "This Factory has Agents, so the Project needs a repository directory."
+
+  defp error_message({:clone, reason}),
+    do: "Could not create the Run's sandbox: #{Clone.describe_failure(reason)}"
 
   defp error_message({:git, output}), do: "Could not create the Run's worktree: #{output}"
   defp error_message(_reason), do: "Could not start the Run."

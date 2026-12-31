@@ -1,10 +1,12 @@
 defmodule Taiichi.Runs.Run do
   @moduledoc """
   One pass of a Task through one Factory Version. `status` is `:active`,
-  `:completed` or `:scrapped`, and before that `:starting` while its worktree is
-  made: one that a crash leaves so is deleted on boot. The Task is stored only as its path; its
+  `:completed` or `:scrapped`, and before that `:starting` while its worktree or
+  sandbox is made: one that a crash leaves so is deleted on boot, if it has a worktree. The Task is stored only as its path; its
   title and description are read on demand. `worktree_path` is nil when the
   Project had no `repo_dir` as the Run started, and stays when the worktree is gone.
+  A Run whose Factory has a `sandbox` section works in the sandbox `sandbox_name` instead
+  and has no worktree.
   """
   use Ecto.Schema
 
@@ -16,6 +18,7 @@ defmodule Taiichi.Runs.Run do
       default: :active
 
     field :worktree_path, :string
+    field :sandbox_name, :string
 
     belongs_to :project, Taiichi.Projects.Project
     belongs_to :factory_version, Taiichi.Factories.FactoryVersion

@@ -23,7 +23,8 @@ config :taiichi, :scopes,
 config :taiichi,
   ecto_repos: [Taiichi.Repo],
   generators: [timestamp_type: :utc_datetime],
-  inference_provider: Taiichi.Inference.ClaudeCode
+  inference_provider: Taiichi.Inference.ClaudeCode,
+  sandbox_provider: Taiichi.Sandboxes.Microsandbox
 
 # Configure the endpoint
 config :taiichi, TaiichiWeb.Endpoint,
