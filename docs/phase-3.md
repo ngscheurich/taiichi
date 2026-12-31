@@ -59,7 +59,7 @@ sandbox:
   memory: 2G
 ```
 
-The `forge` and `sandbox` sections illustrate what this phase adds. Their final keys, and the hosts an **Agent** needs, are settled while building.
+The `forge` section illustrates what this phase adds, and its final keys are settled while building. The `sandbox` section's keys are settled, and are described under [Sandbox](#sandbox).
 
 ## Projects
 
@@ -97,8 +97,8 @@ The `forge` and `sandbox` sections illustrate what this phase adds. Their final 
 - A **Factory** opts in with a `sandbox` section, which covers every **Agent** in the **Run**. Without one, **Agents** run as in Phase 2.
 - The section uses the names from [sbx](https://github.com/ngscheurich/sbx): `policy` (`public`, `allowlist`, or `none`), `allow`, and `host_ports`. sbx is prior art: Taiichi ports what it needs to Elixir and does not require the program.
 - `claude` runs inside the sandbox, so the boundary covers all of its tools. The host's `claude` program is mounted read-only.
-- The section requires `image`, `cpus`, and `memory`. The image provides Git and the **Project**'s tools.
-- A secret names a host environment variable and the hosts that may receive its value. The guest sees only a placeholder. `msb` stores the variable's name, not its value, and reads the value at each start.
+- The section requires `image`, `cpus`, `memory`, and `policy`, so the network an **Agent** gets is always written down. The image provides Git and the **Project**'s tools.
+- `secrets` maps the name a secret has in the guest to a host environment variable, `from_env`, and the hosts that may receive its value, `allow`. The guest sees only a placeholder. `msb` stores the variable's name, not its value, and reads the value at each start.
 - Each **Run** gets one sandbox, created when the **Run** starts, kept across its **Operations**, and removed when the **Run** completes or is scrapped.
 - The **Run** works in its own clone of the repository, on the sandbox's disk. The clone holds only the **Run**'s branch and its history. Neither the repository nor a worktree is mounted, so an **Agent** cannot see other branches or the repository's configuration.
 - Taiichi never runs Git on the host in a directory that an **Agent** can write to. After each **Operation** it commits inside the sandbox, exports the new commits as a Git bundle, and fetches only the **Run**'s branch from it into the repository. The fetch checks every object and refuses rewritten history. A refused import is an **Andon**. See [ADR 0002](./adrs/0002-import-sandboxed-work-as-git-bundles.md).

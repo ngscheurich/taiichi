@@ -8,8 +8,8 @@ defmodule Taiichi.Factories.Definition do
   (unreachable Stations, no reachable Final Station) run only once the structure
   is valid.
 
-  The top level holds sections: `routing` (`start` and `stations`) and an
-  optional `agents`.
+  The top level holds sections: `routing` (`start` and `stations`), and the
+  optional `agents` and `sandbox`.
 
   A Station holds `description`, `next`, `artifact` (`required` or `optional`,
   the default), `agent` and `inspection`; any other key is an error, except a
@@ -22,16 +22,34 @@ defmodule Taiichi.Factories.Definition do
   abstract names (`read_repo`, `write_repo`, `shell`) or provider-native rules
   such as `Bash(mix test *)`. Each Inference provider maps the abstract names to its own.
 
+  `sandbox` holds `image`, `cpus`, `memory`, `policy`, `allow`, `host_ports` and
+  `secrets`; the first four are required. `policy` is `public`, `allowlist` or
+  `none`. `allow` lists the hosts of an `allowlist`, and `host_ports` the ports
+  of this machine that the sandbox may reach. A secret names a host environment
+  variable (`from_env`) and the hosts that may receive its value (`allow`). The
+  section is refused in a Factory without Agents, and an empty one is an error
+  rather than no sandbox.
+
   A Station's Rework Dispositions are derived, not declared: a Disposition is
   Rework when it leads back along a back edge, to a Station that every path
   from `start` to this one passes through (its target dominates it).
   """
 
-  defstruct [:start, stations: %{}, agents: %{}]
+  defstruct [:start, :sandbox, stations: %{}, agents: %{}]
 
   @type next :: nil | String.t() | %{String.t() => String.t()}
+  @type sandbox :: %{
+          image: String.t(),
+          cpus: pos_integer(),
+          memory: String.t(),
+          policy: :public | :allowlist | :none,
+          allow: [String.t()],
+          host_ports: [:inet.port_number()],
+          secrets: %{String.t() => %{from_env: String.t(), allow: [String.t()]}}
+        }
   @type t :: %__MODULE__{
           start: String.t(),
+          sandbox: sandbox() | nil,
           stations: %{
             String.t() => %{
               description: String.t() | nil,
@@ -109,7 +127,7 @@ defmodule Taiichi.Factories.Definition do
     end
   end
 
-  @sections ["routing", "agents"]
+  @sections ["routing", "agents", "sandbox"]
 
   defp build(doc) do
     errors =
@@ -118,14 +136,20 @@ defmodule Taiichi.Factories.Definition do
           nil -> ["routing: is required"]
           routing when is_map(routing) -> Enum.map(routing_errors(routing), &"routing.#{&1}")
           _ -> ["routing: must be a mapping"]
-        end ++ agents_errors(doc["agents"]) ++ agent_reference_errors(doc)
+        end ++ agents_errors(doc["agents"]) ++ agent_reference_errors(doc) ++ sandbox_errors(doc)
 
     if errors == [] do
       start = doc["routing"]["start"]
       {:ok, stations} = parse_stations(doc["routing"]["stations"])
       {:ok, agents} = parse_agents(doc["agents"])
 
-      {:ok, %__MODULE__{start: start, stations: with_rework(start, stations), agents: agents}}
+      {:ok,
+       %__MODULE__{
+         start: start,
+         stations: with_rework(start, stations),
+         agents: agents,
+         sandbox: build_sandbox(doc["sandbox"])
+       }}
     else
       {:error, errors}
     end
@@ -322,6 +346,150 @@ defmodule Taiichi.Factories.Definition do
   end
 
   defp agent_reference_errors(_doc), do: []
+
+  @sandbox_keys ["image", "cpus", "memory", "policy", "allow", "host_ports", "secrets"]
+  @policies %{"public" => :public, "allowlist" => :allowlist, "none" => :none}
+
+  # An empty section is an error, so nobody mistakes it for a sandbox.
+  defp sandbox_errors(%{"sandbox" => sandbox} = doc) when is_map(sandbox) do
+    errors =
+      unknown_key_errors(sandbox, @sandbox_keys, "") ++
+        required_errors(sandbox, ["image", "cpus", "memory", "policy"]) ++
+        for {false, error} <- [
+              {is_nil(sandbox["image"]) or matches?(sandbox["image"], ~r/\A[a-z0-9]\S*\z/i),
+               "image: must be an image name, such as alpine:3.22"},
+              {is_nil(sandbox["cpus"]) or positive_integer?(sandbox["cpus"]),
+               "cpus: must be a whole number above 0"},
+              {is_nil(sandbox["memory"]) or
+                 matches?(sandbox["memory"], ~r/\A[1-9][0-9]*[KMG]\z/),
+               "memory: must be a size, such as 512M or 2G"},
+              {is_nil(sandbox["policy"]) or is_map_key(@policies, sandbox["policy"]),
+               "policy: must be public, allowlist, or none"}
+            ],
+            do: error
+
+    errors =
+      errors ++
+        sandbox_allow_errors(sandbox["policy"], sandbox["allow"]) ++
+        host_ports_errors(sandbox["policy"], sandbox["host_ports"]) ++
+        secrets_errors(sandbox["secrets"])
+
+    Enum.map(errors, &"sandbox.#{&1}") ++ sandbox_without_agents_errors(doc["agents"])
+  end
+
+  defp sandbox_errors(%{"sandbox" => _sandbox}), do: ["sandbox: must be a mapping"]
+  defp sandbox_errors(_doc), do: []
+
+  defp sandbox_without_agents_errors(agents) when agents in [nil, %{}],
+    do: ["sandbox: only Agents work in a sandbox, and this Factory has none"]
+
+  defp sandbox_without_agents_errors(_agents), do: []
+
+  defp required_errors(map, keys) do
+    for key <- keys, is_nil(map[key]), do: "#{key}: is required"
+  end
+
+  defp sandbox_allow_errors("allowlist", nil),
+    do: ["allow: is required when policy is allowlist"]
+
+  defp sandbox_allow_errors(policy, allow) when policy in ["public", "none"] and allow != nil,
+    do: ["allow: is valid only when policy is allowlist"]
+
+  defp sandbox_allow_errors(_policy, nil), do: []
+  defp sandbox_allow_errors(_policy, allow), do: hosts_errors(allow)
+
+  defp hosts_errors([_ | _] = hosts) do
+    for host <- hosts, not valid_host?(host), uniq: true do
+      if is_binary(host),
+        do: ~s(allow: invalid host "#{host}"),
+        else: "allow: must be a non-empty list of hosts"
+    end
+  end
+
+  defp hosts_errors(_hosts), do: ["allow: must be a non-empty list of hosts"]
+
+  @label "[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+
+  # A name without scheme, port, or path. A wildcard needs two labels after it,
+  # which is the least `msb` accepts.
+  defp valid_host?(host) do
+    matches?(host, ~r/\A#{@label}(\.#{@label})*\z/i) or
+      matches?(host, ~r/\A\*(\.#{@label}){2,}\z/i)
+  end
+
+  defp host_ports_errors(_policy, nil), do: []
+
+  defp host_ports_errors("none", _ports),
+    do: ["host_ports: is not valid when policy is none"]
+
+  defp host_ports_errors(_policy, ports) do
+    cond do
+      not (is_list(ports) and Enum.all?(ports, &(is_integer(&1) and &1 in 1..65_535))) ->
+        ["host_ports: must be a list of ports from 1 to 65535"]
+
+      Enum.uniq(ports) != ports ->
+        ["host_ports: must not repeat a port"]
+
+      true ->
+        []
+    end
+  end
+
+  defp secrets_errors(nil), do: []
+
+  defp secrets_errors(secrets) when is_map(secrets) do
+    secrets
+    |> Enum.sort()
+    |> Enum.flat_map(fn {name, secret} -> secret_errors(to_string(name), secret) end)
+    |> Enum.map(&"secrets.#{&1}")
+  end
+
+  defp secrets_errors(_secrets), do: ["secrets: must be a mapping of secret names"]
+
+  @env_name ~S/\A[A-Za-z_][A-Za-z0-9_]*\z/
+
+  defp secret_errors(name, secret) when is_map(secret) do
+    errors =
+      unknown_key_errors(secret, ["from_env", "allow"], "") ++
+        required_errors(secret, ["from_env", "allow"]) ++
+        if(is_nil(secret["from_env"]) or matches?(secret["from_env"], ~r/#{@env_name}/),
+          do: [],
+          else: ["from_env: must be the name of an environment variable"]
+        ) ++
+        if(is_nil(secret["allow"]), do: [], else: hosts_errors(secret["allow"]))
+
+    secret_name_errors(name) ++ Enum.map(errors, &"#{name}.#{&1}")
+  end
+
+  defp secret_errors(name, _secret),
+    do: secret_name_errors(name) ++ ["#{name}: must be a mapping"]
+
+  defp secret_name_errors(name) do
+    if matches?(name, ~r/#{@env_name}/),
+      do: [],
+      else: ["#{name}: must be a valid environment variable name"]
+  end
+
+  defp matches?(value, regex), do: is_binary(value) and value =~ regex
+
+  defp positive_integer?(value), do: is_integer(value) and value > 0
+
+  defp build_sandbox(nil), do: nil
+
+  defp build_sandbox(sandbox) do
+    %{
+      image: sandbox["image"],
+      cpus: sandbox["cpus"],
+      memory: sandbox["memory"],
+      policy: Map.fetch!(@policies, sandbox["policy"]),
+      allow: sandbox["allow"] || [],
+      host_ports: sandbox["host_ports"] || [],
+      secrets:
+        Map.new(sandbox["secrets"] || %{}, fn {name, secret} ->
+          {name, %{from_env: secret["from_env"], allow: secret["allow"]}}
+        end)
+    }
+  end
 
   defp valid_next?(next) when is_nil(next) or is_binary(next), do: true
 

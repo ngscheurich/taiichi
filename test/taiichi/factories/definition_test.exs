@@ -613,4 +613,168 @@ defmodule Taiichi.Factories.DefinitionTest do
       refute Definition.artifact_required?(definition, "plan")
     end
   end
+
+  describe "sandbox" do
+    @with_agent """
+    routing:
+      start: plan
+      stations:
+        plan:
+          agent: planner
+          next: done
+        done:
+    agents:
+      planner:
+    """
+
+    @required "image: alpine, cpus: 1, memory: 512M"
+
+    defp parse_sandbox(section), do: Definition.parse(@with_agent <> "sandbox: #{section}\n")
+
+    test "parses every key" do
+      yaml =
+        @with_agent <>
+          """
+          sandbox:
+            image: ghcr.io/example/project:latest
+            cpus: 2
+            memory: 2G
+            policy: allowlist
+            allow: [hex.pm, "*.example.com"]
+            host_ports: [5432, 6379]
+            secrets:
+              API_TOKEN:
+                from_env: PROJECT_API_TOKEN
+                allow: [api.example.com]
+          """
+
+      assert {:ok, definition} = Definition.parse(yaml)
+
+      assert definition.sandbox == %{
+               image: "ghcr.io/example/project:latest",
+               cpus: 2,
+               memory: "2G",
+               policy: :allowlist,
+               allow: ["hex.pm", "*.example.com"],
+               host_ports: [5432, 6379],
+               secrets: %{
+                 "API_TOKEN" => %{from_env: "PROJECT_API_TOKEN", allow: ["api.example.com"]}
+               }
+             }
+    end
+
+    test "allow, host_ports, and secrets are optional" do
+      for policy <- [:public, :none] do
+        assert {:ok, %{sandbox: sandbox}} = parse_sandbox("{#{@required}, policy: #{policy}}")
+        assert %{policy: ^policy, allow: [], host_ports: [], secrets: secrets} = sandbox
+        assert secrets == %{}
+      end
+    end
+
+    test "a definition without the section has no sandbox" do
+      assert {:ok, %{sandbox: nil}} = Definition.parse(@with_agent)
+    end
+
+    test "rejects an empty section, rather than running without a sandbox" do
+      assert parse_sandbox("") == {:error, ["sandbox: must be a mapping"]}
+      assert parse_sandbox("[alpine]") == {:error, ["sandbox: must be a mapping"]}
+    end
+
+    test "image, cpus, memory, and policy are required" do
+      assert parse_sandbox("{}") ==
+               {:error,
+                [
+                  "sandbox.image: is required",
+                  "sandbox.cpus: is required",
+                  "sandbox.memory: is required",
+                  "sandbox.policy: is required"
+                ]}
+    end
+
+    test "rejects unknown keys and wrong values" do
+      assert parse_sandbox("{image: --privileged, cpus: 0, memory: 2048, policy: open, disk: 1G}") ==
+               {:error,
+                [
+                  "sandbox.disk: unknown key",
+                  "sandbox.image: must be an image name, such as alpine:3.22",
+                  "sandbox.cpus: must be a whole number above 0",
+                  "sandbox.memory: must be a size, such as 512M or 2G",
+                  "sandbox.policy: must be public, allowlist, or none"
+                ]}
+    end
+
+    test "allow is required with allowlist, and an error otherwise" do
+      assert parse_sandbox("{#{@required}, policy: allowlist}") ==
+               {:error, ["sandbox.allow: is required when policy is allowlist"]}
+
+      assert parse_sandbox("{#{@required}, policy: allowlist, allow: []}") ==
+               {:error, ["sandbox.allow: must be a non-empty list of hosts"]}
+
+      for policy <- ["public", "none"] do
+        assert parse_sandbox("{#{@required}, policy: #{policy}, allow: [hex.pm]}") ==
+                 {:error, ["sandbox.allow: is valid only when policy is allowlist"]}
+      end
+    end
+
+    test "allow lists host names, without scheme, port, or path" do
+      hosts = ["https://hex.pm", "hex.pm:443", "hex.pm/packages", "*.com", "*", "a.com,b.com"]
+
+      assert parse_sandbox("{#{@required}, policy: allowlist, allow: #{inspect(hosts)}}") ==
+               {:error, Enum.map(hosts, &~s(sandbox.allow: invalid host "#{&1}"))}
+
+      assert parse_sandbox("{#{@required}, policy: allowlist, allow: [3]}") ==
+               {:error, ["sandbox.allow: must be a non-empty list of hosts"]}
+    end
+
+    test "host_ports lists unique ports, and is an error with none" do
+      assert {:ok, %{sandbox: %{host_ports: [1, 65_535]}}} =
+               parse_sandbox("{#{@required}, policy: public, host_ports: [1, 65535]}")
+
+      for ports <- ["[0]", "[65536]", ~s(["80"]), "80"] do
+        assert parse_sandbox("{#{@required}, policy: public, host_ports: #{ports}}") ==
+                 {:error, ["sandbox.host_ports: must be a list of ports from 1 to 65535"]}
+      end
+
+      assert parse_sandbox("{#{@required}, policy: public, host_ports: [80, 80]}") ==
+               {:error, ["sandbox.host_ports: must not repeat a port"]}
+
+      assert parse_sandbox("{#{@required}, policy: none, host_ports: [80]}") ==
+               {:error, ["sandbox.host_ports: is not valid when policy is none"]}
+    end
+
+    test "a secret requires from_env and allow" do
+      secrets = """
+      {A: {}, B: {from_env: "$B", allow: [], value: x}, C: hunter2, D-E: {from_env: D, allow: [d.com]}}
+      """
+
+      assert parse_sandbox("{#{@required}, policy: public, secrets: #{String.trim(secrets)}}") ==
+               {:error,
+                [
+                  "sandbox.secrets.A.from_env: is required",
+                  "sandbox.secrets.A.allow: is required",
+                  "sandbox.secrets.B.value: unknown key",
+                  "sandbox.secrets.B.from_env: must be the name of an environment variable",
+                  "sandbox.secrets.B.allow: must be a non-empty list of hosts",
+                  "sandbox.secrets.C: must be a mapping",
+                  "sandbox.secrets.D-E: must be a valid environment variable name"
+                ]}
+
+      assert parse_sandbox("{#{@required}, policy: public, secrets: [A]}") ==
+               {:error, ["sandbox.secrets: must be a mapping of secret names"]}
+    end
+
+    test "rejects a sandbox in a Factory without Agents, where it would do nothing" do
+      yaml = """
+      routing:
+        start: done
+        stations:
+          done:
+      sandbox: {#{@required}, policy: public}
+      """
+
+      error = "sandbox: only Agents work in a sandbox, and this Factory has none"
+      assert Definition.parse(yaml) == {:error, [error]}
+      assert Definition.parse(yaml <> "agents: {}\n") == {:error, [error]}
+    end
+  end
 end
